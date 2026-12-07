@@ -1,0 +1,44 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: paysplit
+      POSTGRES_PASSWORD: paysplit
+      POSTGRES_DB: paysplit
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U paysplit"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  mailpit:
+    image: axllent/mailpit
+    ports:
+      - "8025:8025"   # web inbox: http://localhost:8025
+      - "1025:1025"   # SMTP
+
+  api:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"   # adds pytest + ruff for local work
+    env_file: .env
+    ports:
+      - "${API_PORT:-8000}:8000"   # change API_PORT if 8000 is busy
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    volumes:
+      - .:/app        # live code reload while developing
+    command: >
+      sh -c "alembic upgrade head &&
+      uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+
+volumes:
+  pgdata:
