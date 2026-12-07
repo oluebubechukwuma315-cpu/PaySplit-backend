@@ -3,5 +3,6 @@ __pycache__/
 *.pyc 
 .env 
 .pytest_cache/ 
-.ruff_cache/.venv-wsl/
+.ruff_cache/
+.venv-wsl/
 .venv-wsl/
