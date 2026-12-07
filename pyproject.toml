@@ -1,3 +1,7 @@
+[tool.ruff] 
+# Alembic generates these files; don't lint them. 
+extend-exclude = ["alembic/versions"] 
 
-[tool.ruff.lint]
-ignore = ["EXE002"]
+# Only if the repository has to stay on the Windows drive (/mnt/c): 
+# [tool.ruff.lint]
+# ignore = ["EXE002"]

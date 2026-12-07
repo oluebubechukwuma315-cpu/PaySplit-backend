@@ -1,7 +1,7 @@
-# PaySplit-branch
-#Backend Api for "paysplit"- paysplit helps automate salary collection and salary spliting base on rules you define
+# PaySplit Backend
+- Backend Api for "paysplit"- paysplit helps automate salary collection and salary spliting base on rules you define
 
-Things To install
+- Tech Stack
     Framework: FastAPI (Python 3.12)
     Database: PostgreSQL 16 + SQLAlchemy + Alembic
     Integrations: Paystack (Dedicated Virtual Accounts & Transfers), Dojah (KYC & Liveness), Mailpit / Resend (Email)
@@ -10,6 +10,7 @@ Things To install
 ### Prerequisites
 - [Docker Desktop](https://docker.com) (with Docker Compose)
 - Git
+-  Python 3.12 (for the local .venv and your editor), and      "Windows: use WSL2 and keep the project in your Linux home folder"
 
 ### 1. Environment Setup
 Copy the example environment file and fill in your local secrets and sandbox API keys:
