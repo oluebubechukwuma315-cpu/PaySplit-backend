@@ -6,7 +6,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
-from app.api.routes import dev, health, auth,admin
+from app.api.routes import admin, auth, dev, health
 from app.core.errors import register_error_handlers
 from app.core.limiter import limiter
 

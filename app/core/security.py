@@ -1,16 +1,16 @@
 #generate jwt
-from datetime import datetime,timedelta,timezone
+#generating and hashing a one-time(OTP)
+import hashlib
+import hmac
+import secrets
+from datetime import UTC, datetime, timedelta
+
 import jwt
 
 #password hashing
 from pwdlib import PasswordHash
 
-from app.core.config import settings # load .env
-
-#generating and hashing a one-time(OTP)
-import hashlib
-import hmac
-import secrets
+from app.core.config import settings  # load .env
 
 password_hash = PasswordHash.recommended()
 DUMMY_PASSWORD_HASH = password_hash.hash("not-a-real-user-password")
@@ -22,7 +22,7 @@ def verify_password(password:str, hashed_password:str)-> tuple[bool,str|None]:
     return password_hash.verify_and_update(password,hashed_password)
 
 def create_access_token(user_id:str,session_id:str,role:str) -> str:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     payload = {
         "sub": str(user_id),

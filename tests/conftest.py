@@ -6,10 +6,9 @@ from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
-from app.main import app
 from app.core.config import settings
 from app.db.session import Base, get_db
-
+from app.main import app
 
 TEST_DATABASE_URL = settings.test_database_url
 

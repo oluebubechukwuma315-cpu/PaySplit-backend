@@ -3,8 +3,7 @@ import hmac
 import logging
 import secrets
 import uuid
-
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -28,12 +27,11 @@ from app.models.one_time_code import OneTimeCode
 from app.models.user import User
 from app.schemas.auth import UserOut
 
-
 logger = logging.getLogger(__name__)
 
 
 def utc_now():
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def safe_send_email(to, subject, html, text=""):

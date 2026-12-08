@@ -1,9 +1,9 @@
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import uuid4
 
-from app.models.user import User
 from app.core.security import hash_password
+from app.models.user import User
 
 
 def create_test_user(db, role):
@@ -17,7 +17,7 @@ def create_test_user(db, role):
         password_hash=hash_password(password),
         role=role,
         is_active=True,
-        email_verified_at=datetime.now(timezone.utc),
+        email_verified_at=datetime.now(UTC),
     )
 
     db.add(user)

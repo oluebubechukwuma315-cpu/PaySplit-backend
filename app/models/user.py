@@ -1,11 +1,12 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import String,Boolean,DateTime,Integer
-from sqlalchemy.orm import Mapped,mapped_column
+from sqlalchemy import Boolean, DateTime, Integer, String
+from sqlalchemy.orm import Mapped, mapped_column
 from sqlalchemy.sql import func
 
 from app.db.session import Base
+
 
 class User(Base):
     __tablename__= "users"

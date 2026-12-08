@@ -1,22 +1,19 @@
-from datetime import datetime, timezone
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID
 
 import jwt
-
 from fastapi import Depends
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.core.errors import AppError
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.auth_session import AuthSession
 from app.models.user import User
-
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -60,7 +57,7 @@ def get_current_user(
             "Invalid or expired access token.",
         )
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     auth_session = db.scalar(
         select(AuthSession).where(

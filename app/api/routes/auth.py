@@ -1,23 +1,22 @@
 
 from fastapi import APIRouter, Request, Response, status
 
-from app.core.limiter import limiter
 from app.api.deps import CurrentUser, DbSession
+from app.core.limiter import limiter
 from app.schemas.auth import (
-    RegisterRequest,
-    VerifyEmailRequest,
-    ResendCodeRequest,
-    LoginRequest,
-    RefreshRequest,
-    LogoutRequest,
-    ForgotPasswordRequest,
-    ResetPasswordRequest,
     ChangePasswordRequest,
+    ForgotPasswordRequest,
+    LoginRequest,
+    LogoutRequest,
+    RefreshRequest,
+    RegisterRequest,
+    ResendCodeRequest,
+    ResetPasswordRequest,
     TokenResponse,
     UserOut,
+    VerifyEmailRequest,
 )
 from app.services import auth
-
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 

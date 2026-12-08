@@ -2,11 +2,8 @@
 import re
 from uuid import uuid4
 
-import pytest
-
 from app.core.config import settings
 from app.services import auth
-
 
 BASE = "/api/v1/auth"
 PASSWORD = "ValidPass123"
@@ -80,8 +77,7 @@ def verified_user(client, monkeypatch):
 
 
 def test_register_success(client, monkeypatch):
-    email, sent = register_user(client, monkeypatch)
-
+    _email, sent = register_user(client, monkeypatch)
     response = client.post(
         f"{BASE}/password/forgot",
         json={"email": unique_email()},
