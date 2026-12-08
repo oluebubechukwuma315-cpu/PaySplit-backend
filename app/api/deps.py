@@ -1,0 +1,118 @@
+from datetime import datetime, timezone
+from dataclasses import dataclass
+from typing import Annotated
+from uuid import UUID
+
+import jwt
+
+from fastapi import Depends
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.errors import AppError
+from app.core.security import decode_access_token
+from app.db.session import get_db
+from app.models.auth_session import AuthSession
+from app.models.user import User
+
+
+bearer_scheme = HTTPBearer(auto_error=False)
+
+DbSession = Annotated[Session, Depends(get_db)]
+
+
+@dataclass
+class CurrentUserContext:
+    user: User
+    session_id: UUID
+
+
+def get_current_user(
+    db: DbSession,
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None,
+        Depends(bearer_scheme),
+    ],
+) -> CurrentUserContext:
+
+    if credentials is None:
+        raise AppError(
+            401,
+            "unauthorized",
+            "Authentication required.",
+        )
+
+    try:
+        payload = decode_access_token(credentials.credentials)
+
+        if payload.get("type") != "access":
+            raise ValueError("Invalid token type.")
+
+        user_id = UUID(payload["sub"])
+        session_id = UUID(payload["sid"])
+
+    except (jwt.InvalidTokenError, ValueError, KeyError, TypeError):
+        raise AppError(
+            401,
+            "unauthorized",
+            "Invalid or expired access token.",
+        )
+
+    now = datetime.now(timezone.utc)
+
+    auth_session = db.scalar(
+        select(AuthSession).where(
+            AuthSession.id == session_id,
+            AuthSession.user_id == user_id,
+            AuthSession.revoked_at.is_(None),
+            AuthSession.expires_at > now,
+        )
+    )
+
+    if auth_session is None:
+        raise AppError(
+            401,
+            "unauthorized",
+            "Session is invalid or expired.",
+        )
+
+    user = db.get(User, user_id)
+
+    if user is None or not user.is_active:
+        raise AppError(
+            401,
+            "unauthorized",
+            "User is unavailable.",
+        )
+
+    return CurrentUserContext(
+        user=user,
+        session_id=session_id,
+    )
+
+
+CurrentUser = Annotated[
+    CurrentUserContext,
+    Depends(get_current_user),
+]
+
+def require_admin(
+    current_user: CurrentUser,
+) -> CurrentUserContext:
+
+    if current_user.user.role != "admin":
+        raise AppError(
+            403,
+            "forbidden",
+            "Admin access required.",
+        )
+
+    return current_user
+
+
+AdminUser = Annotated[
+    CurrentUserContext,
+    Depends(require_admin),
+]
