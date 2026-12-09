@@ -190,6 +190,7 @@ def register_user(
     )
 
     if user and user.email_verified_at is not None:
+        hash_password(data.password)
         record_audit(
             db, "signup_existing_email", user.id, ip, user_agent
         )
@@ -657,6 +658,15 @@ def change_password(
     )
 
     if not verified:
+        record_audit(
+            db,
+            "password_change_failed",
+            user.id,
+            ip,
+            user_agent,
+        )
+        db.commit()
+
         raise AppError(
             400,
             "invalid_current_password",

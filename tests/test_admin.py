@@ -1,7 +1,9 @@
-
 from datetime import UTC, datetime
 from uuid import uuid4
 
+from sqlalchemy.orm import sessionmaker
+
+import scripts.create_admin as admin_script
 from app.core.security import hash_password
 from app.models.user import User
 
@@ -78,3 +80,51 @@ def test_admin_can_access_dashboard(client, db):
 
     assert response.status_code == 200
     assert response.json()["admin_id"] == str(admin.id)
+
+
+def test_create_admin_refuses_unverified_account(
+    db, monkeypatch, capsys
+):
+    email = f"unverified_{uuid4().hex[:10]}@example.com"
+
+    user = User(
+        first_name="Test",
+        last_name="User",
+        email=email,
+        password_hash=hash_password("AdminTest123"),
+        role="user",
+        is_active=False,
+        email_verified_at=None,
+    )
+
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+
+    test_session_factory = sessionmaker(
+        bind=db.get_bind(),
+        autoflush=False,
+        expire_on_commit=False,
+    )
+
+    monkeypatch.setattr(
+        admin_script,
+        "SessionLocal",
+        test_session_factory,
+    )
+
+    monkeypatch.setattr(
+        "builtins.input",
+        lambda prompt="": email,
+    )
+
+    admin_script.create_admin()
+
+    db.refresh(user)
+
+    assert user.role == "user"
+    assert user.is_active is False
+    assert user.email_verified_at is None
+
+    output = capsys.readouterr().out
+    assert "not verified" in output.lower()

@@ -69,6 +69,12 @@ python -c "import secrets; print(secrets.token_hex(32))"
 
 Add the generated key and your required database and application settings to `.env`.
 
+Ensure that your `.env` contains a separate test database URL:
+
+```env
+TEST_DATABASE_URL=postgresql+psycopg://paysplit:paysplit@db:5432/paysplit_test
+```
+
 Never commit your `.env` file or expose your production credentials.
 
 ### 3. Start the Application
@@ -87,7 +93,21 @@ Apply database migrations:
 docker compose exec api alembic upgrade head
 ```
 
-### 5. Access the Services
+### 5. Test Database Setup
+
+The automated tests use a separate PostgreSQL database named `paysplit_test`.
+
+Create the test database once:
+
+```bash
+docker compose exec db createdb -U paysplit paysplit_test
+```
+
+Ensure `TEST_DATABASE_URL` in `.env` points to this database.
+
+Never point your test database URL at your development or production database.
+
+### 6. Access the Services
 
 Once the containers are running:
 
@@ -127,18 +147,18 @@ Admin endpoints require appropriate authorization.
 
 ## Running Tests
 
+The automated test suite uses the separate `paysplit_test` database configured through `TEST_DATABASE_URL`.
+
 Run the automated test suite:
 
 ```bash
 docker compose exec api pytest -q
 ```
 
-The current automated test suite contains 35 passing tests.
-
-Run linting:
+Run linting across the entire project:
 
 ```bash
-docker compose exec api ruff check app tests
+docker compose exec api ruff check .
 ```
 
 ## Creating an Admin User
@@ -146,10 +166,14 @@ docker compose exec api ruff check app tests
 Use the admin creation script:
 
 ```bash
-docker compose exec api python scripts/create_admin.py
+docker compose exec api python -m scripts.create_admin
 ```
 
 Follow the prompts to create an admin account.
+
+New admin accounts must complete the normal email verification process before signing in.
+
+Existing verified accounts require confirmation before being promoted to admin.
 
 ## Project Structure
 
@@ -181,5 +205,6 @@ PaySplit-backend/
 - Sensitive authentication endpoints have rate limits.
 - Environment secrets should be stored in `.env`.
 - Role-based authorization protects admin endpoints.
-
-
+- Forwarded IP headers should only be trusted from known proxy networks.
+- Never configure `FORWARDED_ALLOW_IPS=*` in production.
+- Configure `FORWARDED_ALLOW_IPS` only after verifying the deployment proxy's IP range.

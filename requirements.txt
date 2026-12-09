@@ -7,6 +7,4 @@ pydantic-settings
 email-validator 
 pwdlib[argon2] 
 pyjwt
-httpx
 slowapi
-pytest

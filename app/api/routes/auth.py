@@ -182,6 +182,7 @@ def reset_password(
     "/password/change",
     status_code=status.HTTP_204_NO_CONTENT,
 )
+@limiter.limit("5/15 minutes")
 def change_password(
     request: Request,
     body: ChangePasswordRequest,
@@ -201,7 +202,6 @@ def change_password(
     )
 
     return Response(status_code=204)
-
 
 @router.get("/me", response_model=UserOut)
 def get_me(current: CurrentUser):

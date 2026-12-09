@@ -2,8 +2,6 @@
 import logging
 
 from fastapi import FastAPI
-from slowapi import _rate_limit_exceeded_handler
-from slowapi.errors import RateLimitExceeded
 from slowapi.middleware import SlowAPIMiddleware
 
 from app.api.routes import admin, auth, dev, health
@@ -18,10 +16,6 @@ app = FastAPI(
 )
 
 app.state.limiter = limiter
-app.add_exception_handler(
-    RateLimitExceeded,
-    _rate_limit_exceeded_handler,
-)
 app.add_middleware(SlowAPIMiddleware)
 
 register_error_handlers(app)
@@ -29,4 +23,4 @@ register_error_handlers(app)
 app.include_router(health.router)
 app.include_router(dev.router)
 app.include_router(auth.router, prefix="/api/v1")
-app.include_router(admin.router,prefix="/api/v1")
+app.include_router(admin.router, prefix="/api/v1")

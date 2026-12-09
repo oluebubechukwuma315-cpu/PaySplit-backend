@@ -37,12 +37,13 @@ def create_access_token(user_id:str,session_id:str,role:str) -> str:
         settings.secret_key,
         algorithm="HS256",
     )
-def decode_access_token(token:str) -> str:
+def decode_access_token(token: str) -> dict:
     return jwt.decode(
         token,
         settings.secret_key,
         algorithms=["HS256"],
     )
+
 def generate_otp() -> str:
     return f"{secrets.randbelow(10**settings.otp_length):0{settings.otp_length}d}"
 

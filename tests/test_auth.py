@@ -1,8 +1,13 @@
-
 import re
+from datetime import timedelta
 from uuid import uuid4
 
+from sqlalchemy import select
+
 from app.core.config import settings
+from app.models.audit_event import AuditEvent
+from app.models.one_time_code import OneTimeCode
+from app.models.user import User
 from app.services import auth
 
 BASE = "/api/v1/auth"
@@ -625,9 +630,14 @@ def test_change_password_success(client, monkeypatch):
 
 
 def test_change_password_rejects_wrong_current_password(
-    client, monkeypatch
+    client, monkeypatch, db
 ):
-    _, tokens = verified_user(client, monkeypatch)
+    email, tokens = verified_user(client, monkeypatch)
+
+    user = db.scalar(
+        select(User).where(User.email == email)
+    )
+    original_password_hash = user.password_hash
 
     response = client.post(
         f"{BASE}/password/change",
@@ -642,6 +652,21 @@ def test_change_password_rejects_wrong_current_password(
 
     assert response.status_code == 400
 
+    db.expire_all()
+    user = db.scalar(
+        select(User).where(User.email == email)
+    )
+
+    audit_event = db.scalar(
+        select(AuditEvent).where(
+            AuditEvent.user_id == user.id,
+            AuditEvent.action == "password_change_failed",
+        )
+    )
+
+    assert user.password_hash == original_password_hash
+    assert audit_event is not None
+
 
 def test_change_password_requires_authentication(client):
     response = client.post(
@@ -653,3 +678,155 @@ def test_change_password_requires_authentication(client):
     )
 
     assert response.status_code == 401
+
+def test_change_password_rate_limit(client, monkeypatch):
+    _, tokens = verified_user(client, monkeypatch)
+
+    headers = {
+        "Authorization": f"Bearer {tokens['access_token']}"
+    }
+    payload = {
+        "current_password": "WrongPassword123",
+        "new_password": "ChangedPassword123",
+    }
+
+    for _ in range(5):
+        response = client.post(
+            f"{BASE}/password/change",
+            headers=headers,
+            json=payload,
+        )
+        assert response.status_code == 400
+
+    response = client.post(
+        f"{BASE}/password/change",
+        headers=headers,
+        json=payload,
+    )
+
+    assert response.status_code == 429
+
+def test_reregister_unverified_replaces_password(client, monkeypatch):
+    email = unique_email()
+
+    first_response = client.post(
+        f"{BASE}/register",
+        json={
+            "first_name": "Test",
+            "last_name": "User",
+            "email": email,
+            "password": "OldPassword123",
+            "confirm_password": "OldPassword123",
+        },
+    )
+    assert first_response.status_code == 201
+
+    second_response = client.post(
+        f"{BASE}/register",
+        json={
+            "first_name": "Test",
+            "last_name": "User",
+            "email": email,
+            "password": "NewPassword123",
+            "confirm_password": "NewPassword123",
+        },
+    )
+    assert second_response.status_code == 201
+
+    login = client.post(
+        f"{BASE}/login",
+        json={
+            "email": email,
+            "password": "NewPassword123",
+        },
+    )
+
+    assert login.status_code == 403
+
+    old_password_login = client.post(
+        f"{BASE}/login",
+        json={
+            "email": email,
+            "password": "OldPassword123",
+        },
+    )
+
+    assert old_password_login.status_code == 401
+
+
+def test_code_locked_after_max_attempts(client, monkeypatch, db):
+    email, sent = register_user(client, monkeypatch)
+
+    user = db.scalar(
+        select(User).where(User.email == email)
+    )
+
+    code = extract_code(sent)
+
+    wrong_code = "000000" if code != "000000" else "111111"
+
+    for _ in range(settings.otp_max_attempts):
+        response = client.post(
+            f"{BASE}/verifyemail",
+            json={
+                "email": email,
+                "code": wrong_code,
+            },
+        )
+        assert response.status_code != 200
+
+    response = client.post(
+        f"{BASE}/verifyemail",
+        json={
+            "email": email,
+            "code": code,
+        },
+    )
+
+    assert response.status_code != 200
+
+    db.expire_all()
+
+    stored_code = db.scalar(
+        select(OneTimeCode).where(
+            OneTimeCode.user_id == user.id,
+            OneTimeCode.purpose == "verify_email",
+        )
+    )
+
+    assert stored_code.attempts == settings.otp_max_attempts
+    assert stored_code.consumed_at is not None
+
+def test_expired_code_rejected(client, monkeypatch, db):
+    email, sent = register_user(client, monkeypatch)
+
+    user = db.scalar(
+        select(User).where(User.email == email)
+    )
+
+    stored_code = db.scalar(
+        select(OneTimeCode).where(
+            OneTimeCode.user_id == user.id,
+            OneTimeCode.purpose == "verify_email",
+        )
+    )
+
+    stored_code.expires_at = auth.utc_now() - timedelta(minutes=1)
+    db.commit()
+
+    code = extract_code(sent)
+
+    response = client.post(
+        f"{BASE}/verifyemail",
+        json={
+            "email": email,
+            "code": code,
+        },
+    )
+
+    assert response.status_code != 200
+
+    db.expire_all()
+    db.refresh(stored_code)
+
+    assert stored_code.consumed_at is not None
