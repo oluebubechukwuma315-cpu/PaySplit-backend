@@ -215,10 +215,6 @@ def register_user(
             password_hash=hash_password(data.password),
         )
         db.add(user)
-    else:
-        user.first_name = data.first_name
-        user.last_name = data.last_name
-        user.password_hash = hash_password(data.password)
 
     try:
         db.flush()
