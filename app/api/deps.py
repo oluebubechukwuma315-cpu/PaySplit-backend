@@ -113,3 +113,32 @@ AdminUser = Annotated[
     CurrentUserContext,
     Depends(require_admin),
 ]
+
+
+
+def require_kyc_approved(
+    current_user: CurrentUser,
+    db: DbSession,
+) -> CurrentUserContext:
+    from app.models.kyc_verification import KycVerification
+
+    verification = db.scalar(
+        select(KycVerification).where(
+            KycVerification.user_id == current_user.user.id
+        )
+    )
+
+    if verification is None or verification.status != "approved":
+        raise AppError(
+            403,
+            "kyc_required",
+            "Complete identity verification to access this feature.",
+        )
+
+    return current_user
+
+
+VerifiedUser = Annotated[
+    CurrentUserContext,
+    Depends(require_kyc_approved),
+]

@@ -8,3 +8,4 @@ email-validator
 pwdlib[argon2] 
 pyjwt
 slowapi
+phonenumbers

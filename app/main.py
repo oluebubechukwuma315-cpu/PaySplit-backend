@@ -1,14 +1,18 @@
-
 import logging
 
 from fastapi import FastAPI
 from slowapi.middleware import SlowAPIMiddleware
 
-from app.api.routes import admin, auth, dev, health
+from app.api.routes import admin, auth, health, kyc, profile, webhooks
+from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.core.limiter import limiter
 
 logging.basicConfig(level=logging.INFO)
+
+# HTTPX request logs can expose KYC reference IDs in query strings.
+logging.getLogger("httpx").setLevel(logging.WARNING)
+logging.getLogger("httpcore").setLevel(logging.WARNING)
 
 app = FastAPI(
     title="PaySplit API",
@@ -21,6 +25,14 @@ app.add_middleware(SlowAPIMiddleware)
 register_error_handlers(app)
 
 app.include_router(health.router)
-app.include_router(dev.router)
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
+app.include_router(profile.router, prefix="/api/v1")
+app.include_router(kyc.router, prefix="/api/v1")
+app.include_router(webhooks.router, prefix="/api/v1")
+
+# Development-only routes are not registered outside local.
+if settings.app_env == "local":
+    from app.api.routes import dev
+
+    app.include_router(dev.router, prefix="/api/v1")

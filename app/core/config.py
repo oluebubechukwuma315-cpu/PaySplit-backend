@@ -1,4 +1,4 @@
-
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,6 +26,18 @@ class Settings(BaseSettings):
     dojah_secret_key: str = ""
     dojah_base_url: str = "https://sandbox.dojah.io"
 
+        # KYC settings
+    kyc_provider: str = "fake"
+    dojah_widget_id: str = ""
+    dojah_webhook_secret: str = ""
+    dojah_hosted_url: str = "https://identity.dojah.io/verify/"
+    kyc_timeout_seconds: int = 30
+    kyc_max_attempts: int = 3
+
+    # Tier 1 limits (amounts in kobo)
+    tier1_single_transfer_limit: int = 5_000_000
+    tier1_daily_outgoing_limit: int = 20_000_000
+
     # Authentication settings
     access_token_minutes: int = 15
     refresh_token_days: int = 30
@@ -36,5 +48,27 @@ class Settings(BaseSettings):
     lockout_minutes: int = 15
     rate_limit_enabled: bool = True
 
+    @model_validator(mode="after")
+    def validate_dojah_settings(self):
+        if self.kyc_provider == "dojah":
+            required = {
+                "DOJAH_APP_ID": self.dojah_app_id,
+                "DOJAH_SECRET_KEY": self.dojah_secret_key,
+                "DOJAH_WIDGET_ID": self.dojah_widget_id,
+                "DOJAH_WEBHOOK_SECRET": self.dojah_webhook_secret,
+            }
+
+            missing = [
+                name for name, value in required.items()
+                if not value.strip()
+            ]
+
+            if missing:
+                raise ValueError(
+                    f"KYC_PROVIDER is dojah but these settings are empty: "
+                    f"{', '.join(missing)}"
+                )
+
+        return self
 
 settings = Settings()
