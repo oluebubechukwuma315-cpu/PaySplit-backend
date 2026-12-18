@@ -183,7 +183,7 @@ def test_admin_approval_records_audit_and_sends_email(
         })
 
     monkeypatch.setattr(
-        "app.api.routes.admin.safe_send_email",
+        "app.services.kyc.safe_send_email",
         fake_send_email,
     )
 
@@ -231,7 +231,7 @@ def test_admin_rejection_records_audit_and_sends_email(
         })
 
     monkeypatch.setattr(
-        "app.api.routes.admin.safe_send_email",
+        "app.services.kyc.safe_send_email",
         fake_send_email,
     )
 
