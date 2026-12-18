@@ -1,4 +1,3 @@
-
 import hashlib
 import hmac
 import json
@@ -510,4 +509,5 @@ def test_provider_recovers_and_session_can_start(
     assert result["status"] == "in_progress"
     assert verification.status == "in_progress"
     assert verification.attempts == 1
-    assert fake.calls == 0 or verification.reference is not None
+    assert fake.calls == 1
+    assert verification.reference is not None

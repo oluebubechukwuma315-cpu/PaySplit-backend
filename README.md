@@ -41,7 +41,7 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 
 | Integration | Purpose | Status |
 |---|---|---|
-| Dojah | BVN and selfie/liveness verification | Implemented and sandbox tested |
+| Dojah | BVN and selfie/liveness verification | Hosted flow and result fetch sandbox tested; webhook built from Dojah's docs (no webhook was received from the sandbox) |
 | SMTP | Email delivery | Implemented |
 | Resend | Email delivery | Available integration |
 | Mailpit | Local email testing | Configured |
