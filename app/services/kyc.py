@@ -1,10 +1,11 @@
-
 import hashlib
 import hmac
+import json
 import logging
 import secrets
 import uuid
 from datetime import UTC, datetime
+from typing import Literal, NoReturn
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -17,11 +18,35 @@ from app.integrations.kyc.base import (
     KycProviderError,
     VerificationResult,
 )
+from app.integrations.kyc.dojah import signature_is_valid
 from app.models.kyc_verification import KycVerification
 from app.models.user import User
 from app.services.auth import record_audit, safe_send_email
 
 logger = logging.getLogger(__name__)
+
+
+# Dojah's verification_status values, lowercased.
+STILL_RUNNING = {"ongoing", "pending", "processing"}
+ABANDONED = {"abandoned", "cancelled", "canceled"}
+FINISHED = {"completed", "failed"}
+
+# (subject, html, text). Sent only after the database commit succeeds.
+Email = tuple[str, str, str]
+
+APPROVED_EMAIL: Email = (
+    "Your identity is verified",
+    "<p>Your identity has been successfully verified. "
+    "You can now continue setting up your PaySplit account.</p>",
+    "Your identity has been successfully verified. "
+    "You can now continue setting up your PaySplit account.",
+)
+
+REJECTED_EMAIL: Email = (
+    "We couldn't verify your identity",
+    "<p>We couldn't verify your identity. Please contact PaySplit support.</p>",
+    "We couldn't verify your identity. Please contact PaySplit support.",
+)
 
 
 # ---------------------------------------------------------
@@ -35,12 +60,20 @@ def utc_now():
 def get_or_create_kyc(
     db: Session,
     user_id: uuid.UUID,
+    lock: bool = False,
 ) -> KycVerification:
-    verification = db.scalar(
-        select(KycVerification)
-        .where(KycVerification.user_id == user_id)
-        .with_for_update()
+    """Load the user's KYC row, creating it on first use.
+
+    Pass lock=True only when the caller is going to change the row.
+    """
+    query = select(KycVerification).where(
+        KycVerification.user_id == user_id
     )
+
+    if lock:
+        query = query.with_for_update()
+
+    verification = db.scalar(query)
 
     if verification is None:
         verification = KycVerification(user_id=user_id)
@@ -64,9 +97,7 @@ def get_next_step(
     if status == "in_progress":
         return "complete_verification"
 
-    if status == "action_required":
-        if verification.attempts >= settings.kyc_max_attempts:
-            return "contact_support"
+    if status in {"action_required", "reverification_required"}:
         return "start_verification"
 
     if status == "pending_review":
@@ -74,12 +105,6 @@ def get_next_step(
 
     if status == "approved":
         return "setup_checklist"
-
-    if status == "rejected":
-        return "contact_support"
-
-    if status == "reverification_required":
-        return "start_verification"
 
     return "contact_support"
 
@@ -95,7 +120,7 @@ def build_kyc_status(
         "next_step": get_next_step(verification, user),
         "id_type": verification.id_type,
         "id_number_masked": (
-            f"****{verification.id_last4}"
+            f"*******{verification.id_last4}"
             if verification.id_last4 else None
         ),
         "failure_reason": verification.failure_reason,
@@ -121,14 +146,31 @@ def get_kyc_status(
     db: Session,
     user: User,
 ) -> dict:
-    try:
-        verification = get_or_create_kyc(db, user.id)
-        response = build_kyc_status(verification, user)
-        db.commit()
-        return response
-    except Exception:
-        db.rollback()
-        raise
+    verification = get_or_create_kyc(db, user.id)
+    response = build_kyc_status(verification, user)
+    db.commit()
+
+    return response
+
+
+def is_kyc_approved(db: Session, user: User) -> bool:
+    status = db.scalar(
+        select(KycVerification.status).where(
+            KycVerification.user_id == user.id
+        )
+    )
+
+    return status == "approved"
+
+
+def has_kyc_started(db: Session, user: User) -> bool:
+    status = db.scalar(
+        select(KycVerification.status).where(
+            KycVerification.user_id == user.id
+        )
+    )
+
+    return status is not None and status != "not_started"
 
 
 def hash_identity_number(number: str) -> str:
@@ -164,7 +206,23 @@ def names_match(
     return account_names == legal_names
 
 
-def provider_unavailable(db: Session):
+def identity_approved_elsewhere(
+    db: Session,
+    identity_hash: str,
+    user_id: uuid.UUID,
+) -> bool:
+    existing = db.scalar(
+        select(KycVerification.id).where(
+            KycVerification.id_number_hash == identity_hash,
+            KycVerification.status == "approved",
+            KycVerification.user_id != user_id,
+        )
+    )
+
+    return existing is not None
+
+
+def provider_unavailable(db: Session) -> NoReturn:
     db.rollback()
 
     raise AppError(
@@ -172,6 +230,44 @@ def provider_unavailable(db: Session):
         "kyc_provider_unavailable",
         "Identity verification is temporarily unavailable. Please try again.",
     )
+
+
+def send_after_commit(user: User, email: Email | None) -> None:
+    if email is not None:
+        safe_send_email(user.email, *email)
+
+
+def fail_verification(
+    db: Session,
+    verification: KycVerification,
+    user: User,
+    reason: str,
+    count: bool = True,
+) -> Email | None:
+    """Record a failed session. Returns the email that is due, if any.
+
+    count=False is for failures that aren't the user's fault
+    (abandoned session, missing provider data).
+    """
+    verification.failure_reason = reason
+
+    if count:
+        verification.attempts += 1
+
+    if count and verification.attempts >= settings.kyc_max_attempts:
+        verification.status = "rejected"
+
+        record_audit(
+            db,
+            action="kyc_rejected",
+            user_id=user.id,
+        )
+
+        return REJECTED_EMAIL
+
+    verification.status = "action_required"
+
+    return None
 
 
 # ---------------------------------------------------------
@@ -189,7 +285,7 @@ def start_kyc_session(
             "Complete your Nigerian profile and phone number before verification.",
         )
 
-    verification = get_or_create_kyc(db, user.id)
+    verification = get_or_create_kyc(db, user.id, lock=True)
 
     if verification.status == "approved":
         raise AppError(
@@ -212,34 +308,17 @@ def start_kyc_session(
             "Your identity verification has been rejected. Contact support.",
         )
 
-    if (
-        verification.status == "action_required"
-        and verification.attempts >= settings.kyc_max_attempts
-    ):
-        raise AppError(
-            403,
-            "kyc_attempts_exhausted",
-            "You have reached the maximum number of verification attempts.",
-        )
-
     reference = f"psv_{secrets.token_hex(12)}"
 
     try:
-        provider = get_kyc_provider()
-
-        session = provider.start_verification(
+        session = get_kyc_provider().start_verification(
             reference=reference,
             first_name=user.first_name,
             last_name=user.last_name,
             user_ref=str(user.id),
         )
-
     except KycProviderError:
         logger.exception("KYC provider could not start a session")
-        provider_unavailable(db)
-
-    except Exception:
-        logger.exception("Unexpected error starting KYC session")
         provider_unavailable(db)
 
     verification.reference = session.reference
@@ -253,13 +332,7 @@ def start_kyc_session(
         user_id=user.id,
     )
 
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
-
-    db.refresh(verification)
+    db.commit()
 
     return {
         **build_kyc_status(verification, user),
@@ -276,58 +349,48 @@ def apply_result(
     verification: KycVerification,
     user: User,
     result: VerificationResult | None,
-) -> dict:
+) -> Email | None:
+    """Update the row from Dojah's result. Doesn't commit or send email.
+
+    Returns the email that is due once the caller has committed.
+    """
     if result is None:
-        return build_kyc_status(verification, user)
+        return None
 
     verification.provider_status = result.provider_status
 
     provider_status = (result.provider_status or "").casefold()
 
     # Verification is still running.
-    if provider_status in {"ongoing", "pending", "processing"}:
-        return build_kyc_status(verification, user)
+    if provider_status in STILL_RUNNING:
+        return None
 
-    # User abandoned the hosted verification.
-    if provider_status in {"abandoned", "cancelled", "canceled"}:
-        verification.status = "action_required"
-        verification.failure_reason = "verification_abandoned"
-
-        return build_kyc_status(verification, user)
-
-    # Only completed results should proceed to identity checks.
-    if provider_status != "completed":
-        return build_kyc_status(verification, user)
-
-    # Provider reports a failed verification check.
-    if not result.passed:
-        verification.attempts += 1
-        verification.failure_reason = (
-            f"{result.failed_step}_failed"
-            if result.failed_step
-            else "verification_failed"
+    # User abandoned the hosted verification. Not their fault: not counted.
+    if provider_status in ABANDONED:
+        return fail_verification(
+            db, verification, user,
+            "verification_abandoned",
+            count=False,
         )
 
-        if verification.attempts >= settings.kyc_max_attempts:
-            verification.status = "rejected"
+    # Never treat a status we don't know as a decision.
+    if provider_status not in FINISHED:
+        logger.warning(
+            "Unrecognised KYC provider status: %s",
+            result.provider_status,
+        )
+        return None
 
-            record_audit(
-                db,
-                action="kyc_rejected",
-                user_id=user.id,
-            )
-
-            safe_send_email(
-                user.email,
-                "We couldn't verify your identity",
-                "<p>We couldn't verify your identity. Please contact PaySplit support.</p>",
-                "We couldn't verify your identity. Please contact PaySplit support.",
-            )
-
-        else:
-            verification.status = "action_required"
-
-        return build_kyc_status(verification, user)
+    # Completed or Failed, but a check failed.
+    if not result.passed:
+        return fail_verification(
+            db, verification, user,
+            (
+                f"{result.failed_step}_failed"
+                if result.failed_step
+                else "verification_failed"
+            ),
+        )
 
     # A successful provider result must contain government identity data.
     if (
@@ -335,10 +398,11 @@ def apply_result(
         or not result.first_name
         or not result.last_name
     ):
-        verification.status = "action_required"
-        verification.failure_reason = "identity_data_missing"
-
-        return build_kyc_status(verification, user)
+        return fail_verification(
+            db, verification, user,
+            "identity_data_missing",
+            count=False,
+        )
 
     # Calculate the identity hash without storing the full identity number.
     identity_hash = hash_identity_number(result.id_number)
@@ -349,39 +413,11 @@ def apply_result(
     verification.legal_first_name = result.first_name
     verification.legal_last_name = result.last_name
 
-    # Check whether another approved account already uses this identity.
-    existing_approved_identity = db.scalar(
-        select(KycVerification.id).where(
-            KycVerification.id_number_hash == identity_hash,
-            KycVerification.status == "approved",
-            KycVerification.user_id != user.id,
+    if identity_approved_elsewhere(db, identity_hash, user.id):
+        return fail_verification(
+            db, verification, user,
+            "identity_in_use",
         )
-    )
-
-    if existing_approved_identity is not None:
-        verification.attempts += 1
-        verification.failure_reason = "identity_in_use"
-
-        if verification.attempts >= settings.kyc_max_attempts:
-            verification.status = "rejected"
-
-            record_audit(
-                db,
-                action="kyc_rejected",
-                user_id=user.id,
-            )
-
-            safe_send_email(
-                user.email,
-                "We couldn't verify your identity",
-                "<p>We couldn't verify your identity. Please contact PaySplit support.</p>",
-                "We couldn't verify your identity. Please contact PaySplit support.",
-            )
-
-        else:
-            verification.status = "action_required"
-
-        return build_kyc_status(verification, user)
 
     # Compare account names with government-record names.
     matched = names_match(
@@ -403,7 +439,7 @@ def apply_result(
             user_id=user.id,
         )
 
-        return build_kyc_status(verification, user)
+        return None
 
     # Identity approved.
     verification.status = "approved"
@@ -416,14 +452,7 @@ def apply_result(
         user_id=user.id,
     )
 
-    safe_send_email(
-        user.email,
-        "Your identity is verified",
-        "<p>Your identity has been successfully verified. You can now continue setting up your PaySplit account.</p>",
-        "Your identity has been successfully verified. You can now continue setting up your PaySplit account.",
-    )
-
-    return build_kyc_status(verification, user)
+    return APPROVED_EMAIL
 
 
 # ---------------------------------------------------------
@@ -434,48 +463,18 @@ def handle_identity_collision(
     db: Session,
     user: User,
 ) -> dict:
+    """Another account was approved with this identity a moment ago."""
     db.rollback()
 
-    verification = db.scalar(
-        select(KycVerification)
-        .where(KycVerification.user_id == user.id)
-        .with_for_update()
+    verification = get_or_create_kyc(db, user.id, lock=True)
+
+    email = fail_verification(
+        db, verification, user,
+        "identity_in_use",
     )
 
-    if verification is None:
-        raise AppError(
-            409,
-            "identity_in_use",
-            "This identity is already associated with another account.",
-        )
-
-    verification.attempts += 1
-    verification.status = (
-        "rejected"
-        if verification.attempts >= settings.kyc_max_attempts
-        else "action_required"
-    )
-    verification.failure_reason = "identity_in_use"
-
-    if verification.status == "rejected":
-        record_audit(
-            db,
-            action="kyc_rejected",
-            user_id=user.id,
-        )
-
-        safe_send_email(
-            user.email,
-            "We couldn't verify your identity",
-            "<p>We couldn't verify your identity. Please contact PaySplit support.</p>",
-            "We couldn't verify your identity. Please contact PaySplit support.",
-        )
-
-    try:
-        db.commit()
-    except Exception:
-        db.rollback()
-        raise
+    db.commit()
+    send_after_commit(user, email)
 
     return build_kyc_status(verification, user)
 
@@ -495,39 +494,22 @@ def process_verification_result(
     ):
         return build_kyc_status(verification, user)
 
-    reference = verification.reference
-
     try:
-        provider = get_kyc_provider()
-        result = provider.get_result(reference)
-
+        result = get_kyc_provider().get_result(verification.reference)
     except KycProviderError:
         logger.exception("KYC provider result request failed")
         provider_unavailable(db)
 
-    except Exception:
-        logger.exception("Unexpected error fetching KYC result")
-        provider_unavailable(db)
+    email = apply_result(db, verification, user, result)
 
     try:
-        response = apply_result(
-            db,
-            verification,
-            user,
-            result,
-        )
-
         db.commit()
-        db.refresh(verification)
-
-        return response
-
     except IntegrityError:
         return handle_identity_collision(db, user)
 
-    except Exception:
-        db.rollback()
-        raise
+    send_after_commit(user, email)
+
+    return build_kyc_status(verification, user)
 
 
 def verify_kyc(
@@ -551,30 +533,75 @@ def verify_kyc(
 
 
 # ---------------------------------------------------------
-# WEBHOOK RESULT PROCESSING
+# WEBHOOK
 # ---------------------------------------------------------
+
+def handle_dojah_webhook(
+    db: Session,
+    raw_body: bytes,
+    signature: str | None,
+) -> None:
+    """Check Dojah's signature, then fetch the result ourselves.
+
+    Nothing in the body is trusted except the reference, which only
+    tells us which row to re-check.
+    """
+    if not signature or not signature_is_valid(
+        settings.dojah_webhook_secret,
+        raw_body,
+        signature,
+    ):
+        raise AppError(
+            401,
+            "invalid_signature",
+            "Webhook signature is invalid.",
+        )
+
+    try:
+        payload = json.loads(raw_body)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise AppError(
+            400,
+            "invalid_webhook_payload",
+            "Webhook payload is invalid.",
+        ) from None
+
+    reference = (
+        payload.get("reference_id")
+        if isinstance(payload, dict) else None
+    )
+
+    if not isinstance(reference, str) or not reference:
+        raise AppError(
+            400,
+            "invalid_webhook_payload",
+            "Webhook reference is missing.",
+        )
+
+    process_kyc_webhook(db, reference)
+
 
 def process_kyc_webhook(
     db: Session,
     reference: str,
-) -> dict:
+) -> None:
     verification = db.scalar(
         select(KycVerification)
         .where(KycVerification.reference == reference)
         .with_for_update()
     )
 
-    # Unknown or superseded references are ignored.
+    # Unknown, superseded or already decided references are ignored.
     if (
         verification is None
         or verification.status != "in_progress"
     ):
-        return {"ok": True}
+        return
 
     user = db.get(User, verification.user_id)
 
     if user is None:
-        return {"ok": True}
+        return
 
     process_verification_result(
         db,
@@ -582,4 +609,68 @@ def process_kyc_webhook(
         user,
     )
 
-    return {"ok": True}
+
+# ---------------------------------------------------------
+# ADMIN REVIEW
+# ---------------------------------------------------------
+
+def review_kyc(
+    db: Session,
+    admin: User,
+    user_id: uuid.UUID,
+    decision: Literal["approve", "reject"],
+) -> dict:
+    verification = db.scalar(
+        select(KycVerification)
+        .where(KycVerification.user_id == user_id)
+        .with_for_update()
+    )
+
+    if (
+        verification is None
+        or verification.status != "pending_review"
+    ):
+        raise AppError(
+            404,
+            "kyc_review_not_found",
+            "No pending KYC review was found for this user.",
+        )
+
+    user = db.get(User, user_id)
+
+    if user is None:
+        raise AppError(
+            404,
+            "user_not_found",
+            "User not found.",
+        )
+
+    if decision == "approve":
+        verification.status = "approved"
+        verification.approved_at = utc_now()
+        verification.failure_reason = None
+        action = "kyc_approved"
+        email = APPROVED_EMAIL
+    else:
+        verification.status = "rejected"
+        verification.failure_reason = "rejected_by_review"
+        action = "kyc_rejected"
+        email = REJECTED_EMAIL
+
+    record_audit(db, action=action, user_id=user.id)
+    record_audit(db, action="admin_kyc_review", user_id=admin.id)
+
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+
+        raise AppError(
+            409,
+            "identity_in_use",
+            "This identity is already approved on another account.",
+        ) from None
+
+    send_after_commit(user, email)
+
+    return build_kyc_status(verification, user)
