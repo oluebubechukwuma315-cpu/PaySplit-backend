@@ -38,7 +38,11 @@ services:
       - .:/app        # live code reload while developing
     command: >
       sh -c "alembic upgrade head &&
-      uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
-
+      uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload-dir app"
+  tunnel:
+    image: cloudflare/cloudflared:2026.12.0
+    command: tunnel --no-autoupdate --protocol http2 --url http://api:8000
+    depends_on: [api]
+    profiles: ["tunnel"]
 volumes:
   pgdata:

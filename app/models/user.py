@@ -9,7 +9,7 @@ from app.db.session import Base
 
 
 class User(Base):
-    __tablename__= "users"
+    __tablename__ = "users"
     id: Mapped[uuid.UUID] = mapped_column(
         primary_key = True,
         default = uuid.uuid4,
@@ -31,6 +31,14 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(
         String(255),
         nullable=False,
+    )
+    country: Mapped[str | None] = mapped_column(
+        String(2),
+        nullable=True,
+    )
+    phone_number: Mapped[str | None] = mapped_column(
+        String(20),
+        nullable=True,
     )
     role: Mapped[str]  = mapped_column(
         String(20),

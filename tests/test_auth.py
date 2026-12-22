@@ -706,7 +706,7 @@ def test_change_password_rate_limit(client, monkeypatch):
 
     assert response.status_code == 429
 
-def test_reregister_unverified_replaces_password(client, monkeypatch):
+def test_reregister_unverified_does_not_replace_password(client):
     email = unique_email()
 
     first_response = client.post(
@@ -733,16 +733,6 @@ def test_reregister_unverified_replaces_password(client, monkeypatch):
     )
     assert second_response.status_code == 201
 
-    login = client.post(
-        f"{BASE}/login",
-        json={
-            "email": email,
-            "password": "NewPassword123",
-        },
-    )
-
-    assert login.status_code == 403
-
     old_password_login = client.post(
         f"{BASE}/login",
         json={
@@ -750,9 +740,16 @@ def test_reregister_unverified_replaces_password(client, monkeypatch):
             "password": "OldPassword123",
         },
     )
+    assert old_password_login.status_code == 403
 
-    assert old_password_login.status_code == 401
-
+    new_password_login = client.post(
+        f"{BASE}/login",
+        json={
+            "email": email,
+            "password": "NewPassword123",
+        },
+    )
+    assert new_password_login.status_code == 401
 
 def test_code_locked_after_max_attempts(client, monkeypatch, db):
     email, sent = register_user(client, monkeypatch)
