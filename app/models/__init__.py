@@ -5,5 +5,7 @@ from app.models.ledger import LedgerAccount as LedgerAccount
 from app.models.ledger import LedgerEntry as LedgerEntry
 from app.models.ledger import LedgerJournal as LedgerJournal
 from app.models.one_time_code import OneTimeCode as OneTimeCode
+from app.models.salary import CollectionAccount as CollectionAccount
+from app.models.salary import SalaryProfile as SalaryProfile
 from app.models.transaction import Transaction as Transaction
 from app.models.user import User as User
