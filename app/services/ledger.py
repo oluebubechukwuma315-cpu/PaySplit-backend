@@ -141,6 +141,20 @@ def post_journal(
     return journal
 
 
+def get_wallet_balances(db: Session, user_id: UUID) -> dict[UUID, int]:
+    """Every wallet of this user, in one query."""
+    rows = db.execute(
+        select(LedgerAccount.wallet_id, func.sum(SIGNED_AMOUNT))
+        .join(LedgerEntry, LedgerEntry.account_id == LedgerAccount.id)
+        .where(
+            LedgerAccount.user_id == user_id,
+            LedgerAccount.kind == "wallet",
+        )
+        .group_by(LedgerAccount.wallet_id)
+    )
+    return {wallet_id: int(total) for wallet_id, total in rows}
+
+
 def get_user_balances(db: Session, user: User) -> BalancesOut:
     by_kind = dict(
         db.execute(

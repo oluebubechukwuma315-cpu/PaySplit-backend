@@ -71,8 +71,8 @@ class LedgerAccount(Base):
         index=True,
     )
 
-    # The foreign key arrives with the wallets table.
     wallet_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("wallets.id"),
         nullable=True,
     )
 

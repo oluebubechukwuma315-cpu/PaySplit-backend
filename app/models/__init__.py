@@ -1,5 +1,7 @@
 from app.models.audit_event import AuditEvent as AuditEvent
 from app.models.auth_session import AuthSession as AuthSession
+from app.models.destination import Beneficiary as Beneficiary
+from app.models.destination import Wallet as Wallet
 from app.models.kyc_verification import KycVerification as KycVerification
 from app.models.ledger import LedgerAccount as LedgerAccount
 from app.models.ledger import LedgerEntry as LedgerEntry
