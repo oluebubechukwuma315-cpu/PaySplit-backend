@@ -158,6 +158,7 @@ def test_create_before_kyc(client, db):
         "progress_percent": 0,
         "total_allocated": 0,
         "total_moved_back": 0,
+        "rule": None,
     }
 
 
