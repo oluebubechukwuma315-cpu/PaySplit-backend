@@ -40,6 +40,12 @@ class ProviderPayment:
     paid_at: datetime | None
 
 
+@dataclass
+class Bank:
+    code: str
+    name: str
+
+
 class PaymentProvider(Protocol):
     def create_customer(
         self,
@@ -54,3 +60,13 @@ class PaymentProvider(Protocol):
     def create_account(self, customer_code: str) -> ProviderAccount: ...
 
     def get_payment(self, reference: str) -> ProviderPayment | None: ...
+
+    def list_banks(self) -> list[Bank]: ...
+
+    def resolve_account(
+        self,
+        account_number: str,
+        bank_code: str,
+    ) -> str | None:
+        """The account holder's name, or None if there's no such account."""
+        ...

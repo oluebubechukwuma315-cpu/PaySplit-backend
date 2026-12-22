@@ -1,4 +1,5 @@
 import logging
+import time
 from datetime import datetime
 from urllib.parse import quote
 
@@ -6,6 +7,7 @@ import httpx
 
 from app.core.config import settings
 from app.integrations.payments.base import (
+    Bank,
     PaymentProviderError,
     PaymentRejected,
     ProviderAccount,
@@ -17,6 +19,11 @@ logger = logging.getLogger(__name__)
 
 # Our key or our traffic is the problem, not this customer or payment.
 OUR_PROBLEM = {401, 403, 408, 429}
+
+# How Paystack words "no such thing", in lowercase.
+NOT_FOUND = ("not found", "could not resolve")
+
+BANK_LIST_SECONDS = 24 * 60 * 60
 
 
 class NotFound(PaymentRejected):
@@ -60,6 +67,25 @@ def parse_payment(data: dict) -> ProviderPayment:
     )
 
 
+def parse_banks(data: list[dict]) -> list[Bank]:
+    """Banks we can send money to, one for each code."""
+    names: dict[str, list[str]] = {}
+
+    for bank in data:
+        # Some listed banks can't receive transfers. A payout would fail.
+        if bank["active"] is True and bank["supports_transfer"] is True:
+            names.setdefault(str(bank["code"]), []).append(
+                bank["name"].strip()
+            )
+
+    # A few banks share a code. Show both names, so users find theirs.
+    banks = [
+        Bank(code=code, name=" / ".join(same_code))
+        for code, same_code in names.items()
+    ]
+    return sorted(banks, key=lambda bank: bank.name.casefold())
+
+
 def raise_for_refusal(response: httpx.Response) -> None:
     """Sort a 4xx answer into not found, our problem, or refused."""
     try:
@@ -69,7 +95,9 @@ def raise_for_refusal(response: httpx.Response) -> None:
 
     message = str(body.get("message", "")).lower()
 
-    if response.status_code in (400, 404) and "not found" in message:
+    if response.status_code in (400, 404, 422) and any(
+        words in message for words in NOT_FOUND
+    ):
         raise NotFound("Not found")
 
     # Paystack can answer 400, not only 401, when the key is wrong.
@@ -94,6 +122,8 @@ class PaystackProvider:
             },
             transport=transport,
         )
+        self.banks: list[Bank] = []
+        self.banks_expire_at = 0.0
 
     def _request(self, method: str, path: str, parse, **kwargs):
         """Call Paystack and hand its `data` to parse.
@@ -211,3 +241,39 @@ class PaystackProvider:
             raise PaymentProviderError("Payment reference mismatch")
 
         return payment
+
+    def list_banks(self) -> list[Bank]:
+        """Paystack's banks change rarely, so keep them for a day."""
+        if time.monotonic() >= self.banks_expire_at or not self.banks:
+            self.banks = self._request(
+                "GET",
+                "/bank",
+                parse_banks,
+                params={"country": "nigeria", "currency": "NGN"},
+            )
+            self.banks_expire_at = time.monotonic() + BANK_LIST_SECONDS
+
+        return self.banks
+
+    def resolve_account(
+        self,
+        account_number: str,
+        bank_code: str,
+    ) -> str | None:
+        def read_name(data: dict) -> str:
+            if data["account_number"] != account_number:
+                raise ValueError("Paystack answered for another account.")
+            return data["account_name"].strip()
+
+        try:
+            return self._request(
+                "GET",
+                "/bank/resolve",
+                read_name,
+                params={
+                    "account_number": account_number,
+                    "bank_code": bank_code,
+                },
+            )
+        except NotFound:
+            return None

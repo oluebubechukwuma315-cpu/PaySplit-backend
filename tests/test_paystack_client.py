@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.core.config import Settings, settings
+from app.integrations.payments import paystack
 from app.integrations.payments.base import (
     PaymentProviderError,
     PaymentRejected,
@@ -216,6 +217,105 @@ def test_nothing_private_is_logged(connect, caplog):
     assert "status=400" in caplog.text
     assert "p@example.com" not in caplog.text
     assert KEY not in caplog.text
+
+
+# --------------------------------------------------
+# BANKS
+# --------------------------------------------------
+
+def bank(name, code, **changes):
+    return {
+        "name": name,
+        "code": code,
+        "active": True,
+        "supports_transfer": True,
+        **changes,
+    }
+
+
+def test_only_banks_we_can_pay(connect):
+    provider, server = connect(
+        [
+            bank("Zenith Bank", "057"),
+            bank("Prospa ", "50739"),
+            bank("Goodnews", "50739"),
+            bank("ATBU MFB", "1", supports_transfer=False),
+            bank("Closed", "2", active=False),
+        ]
+    )
+
+    banks = [(b.code, b.name) for b in provider.list_banks()]
+
+    assert banks == [("50739", "Prospa / Goodnews"), ("057", "Zenith Bank")]
+    assert dict(server.requests[0].url.params) == {
+        "country": "nigeria",
+        "currency": "NGN",
+    }
+
+
+def test_banks_are_kept_for_a_day(connect, monkeypatch):
+    now = 1_000.0
+    monkeypatch.setattr(paystack.time, "monotonic", lambda: now)
+    provider, server = connect([bank("Zenith Bank", "057")])
+
+    provider.list_banks()
+    now += 24 * 60 * 60 - 1
+    provider.list_banks()
+    assert len(server.requests) == 1
+
+    now += 1
+    provider.list_banks()
+    assert len(server.requests) == 2
+
+
+def test_resolve_account(connect):
+    provider, server = connect(
+        {"account_number": "0022728151", "account_name": "WES GIBBONS"}
+    )
+
+    assert provider.resolve_account("0022728151", "063") == "WES GIBBONS"
+    # Leading zeros must survive.
+    assert dict(server.requests[0].url.params) == {
+        "account_number": "0022728151",
+        "bank_code": "063",
+    }
+
+
+@pytest.mark.parametrize(
+    ("status_code", "message"),
+    [
+        (
+            422,
+            "Could not resolve account name. Check parameters or try again.",
+        ),
+        (404, "Entity not found"),
+    ],
+)
+def test_an_unknown_account_is_none(connect, status_code, message):
+    provider, _ = connect(
+        status_code=status_code, body={"status": False, "message": message}
+    )
+
+    assert provider.resolve_account("0022728151", "063") is None
+
+
+def test_another_accounts_name_is_not_used(connect):
+    provider, _ = connect(
+        {"account_number": "9999999999", "account_name": "SOMEONE ELSE"}
+    )
+
+    with pytest.raises(PaymentProviderError):
+        provider.resolve_account("0022728151", "063")
+
+
+def test_a_failed_lookup_does_not_log_the_account(connect, caplog):
+    provider, _ = connect(status_code=500)
+
+    with caplog.at_level(logging.INFO), pytest.raises(PaymentProviderError):
+        provider.resolve_account("0022728151", "063")
+
+    assert "/bank/resolve" in caplog.text
+    assert "0022728151" not in caplog.text
 
 
 # --------------------------------------------------
