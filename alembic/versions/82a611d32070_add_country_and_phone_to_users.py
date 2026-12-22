@@ -1,4 +1,4 @@
-"""add KYC verification models
+"""add country and phone to users
 
 Revision ID: 82a611d32070
 Revises: 6d9cdb8ee846

@@ -1,4 +1,3 @@
-
 from typing import Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
@@ -48,48 +47,26 @@ def set_fake_kyc_result(
     current: CurrentUser,
     db: DbSession,
 ):
-    if settings.app_env != "local" or settings.kyc_provider != "fake":
-        raise HTTPException(status_code=404)
-
+    """Local only: finish the current fake session as passed or failed."""
     provider = get_kyc_provider()
 
-    if not isinstance(provider, FakeKycProvider):
+    if settings.app_env != "local" or not isinstance(provider, FakeKycProvider):
         raise HTTPException(status_code=404)
 
-    verification = db.scalar(
-        select(KycVerification).where(
-            KycVerification.user_id == current.user.id
+    reference = db.scalar(
+        select(KycVerification.reference).where(
+            KycVerification.user_id == current.user.id,
+            KycVerification.status == "in_progress",
         )
     )
 
-    if verification is None or not verification.reference:
+    try:
+        provider.complete(reference, body.outcome)
+    except KeyError:
         raise HTTPException(
             status_code=404,
-            detail="No KYC verification session found.",
-        )
-
-    if verification.status != "in_progress":
-        raise HTTPException(
-            status_code=409,
-            detail="KYC verification is not in progress.",
-        )
-
-    if body.outcome == "passed":
-        synthetic_number = str(
-            current.user.id.int % 100_000_000_000
-        ).zfill(11)
-
-        result = FakeKycProvider.passed_result(
-            id_number=synthetic_number,
-            first_name=current.user.first_name,
-            last_name=current.user.last_name,
-        )
-    else:
-        result = FakeKycProvider.failed_result(
-            failed_step="selfie"
-        )
-
-    provider.results[verification.reference] = result
+            detail="No fake KYC session in progress.",
+        ) from None
 
     return {
         "message": "Fake KYC result configured.",
