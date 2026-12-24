@@ -9,6 +9,7 @@ from app.models.salary import CollectionAccount
 from app.models.user import User
 from app.schemas.salary import DevPayInOut
 from app.services.salary import record_salary
+from app.services.splits import split_if_due
 
 
 def make_fake_pay_in(db: Session, user: User, amount: int) -> DevPayInOut:
@@ -40,6 +41,7 @@ def make_fake_pay_in(db: Session, user: User, amount: int) -> DevPayInOut:
         amount,
     )
     transaction = record_salary(db, payment.reference)
+    split_if_due(db, transaction)
 
     return DevPayInOut(
         reference=transaction.reference,

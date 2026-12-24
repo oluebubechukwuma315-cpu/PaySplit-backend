@@ -6,10 +6,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.client import ClientInfo
+from app.core.clock import lagos_midnight, lagos_today
 from app.core.errors import AppError
 from app.db.pagination import PAGE_SIZE, fetch_page
 from app.models.destination import Beneficiary, Wallet
 from app.models.salary import SalaryProfile
+from app.models.split import SplitAllocation, SplitExecution
 from app.models.split_rule import SplitRule
 from app.models.user import User
 from app.schemas.common import Page
@@ -58,6 +60,7 @@ def build_rule(
     rule: SplitRule,
     wallet: Wallet | None,
     beneficiary: Beneficiary | None,
+    allocated_this_month: int,
 ) -> SplitRuleOut:
     if wallet is not None:
         destination = DestinationOut(
@@ -77,8 +80,7 @@ def build_rule(
     return SplitRuleOut(
         **build_brief(rule).model_dump(),
         destination=destination,
-        # Splits arrive in Part 5.
-        allocated_this_month=0,
+        allocated_this_month=allocated_this_month,
         created_at=rule.created_at,
         updated_at=rule.updated_at,
     )
@@ -93,6 +95,42 @@ def rules_with_destinations(user: User) -> Select:
         .where(SplitRule.user_id == user.id, SplitRule.deleted_at.is_(None))
         .order_by(SplitRule.priority, SplitRule.created_at, SplitRule.id)
     )
+
+
+def active_rules(db: Session, user: User) -> list[SplitRule]:
+    """The rules the next salary will follow, in the order they run."""
+    query = (
+        rules_with_destinations(user)
+        .where(SplitRule.status == "active")
+        # Read again, even if this session has seen these rules before.
+        .execution_options(populate_existing=True)
+    )
+    return list(db.scalars(query))
+
+
+def allocated_this_month(
+    db: Session,
+    rule_ids: list[UUID],
+) -> dict[UUID, int]:
+    """What each rule has sent, or is sending, this month in Lagos."""
+    month_start = lagos_midnight(lagos_today().replace(day=1))
+    rows = db.execute(
+        select(
+            SplitAllocation.rule_id,
+            func.sum(SplitAllocation.requested_amount),
+        )
+        .join(
+            SplitExecution,
+            SplitExecution.id == SplitAllocation.execution_id,
+        )
+        .where(
+            SplitAllocation.rule_id.in_(rule_ids),
+            SplitAllocation.status.in_(["success", "pending"]),
+            SplitExecution.created_at >= month_start,
+        )
+        .group_by(SplitAllocation.rule_id)
+    )
+    return {rule_id: int(total) for rule_id, total in rows}
 
 
 def find_rule(db: Session, user: User, rule_id: UUID) -> SplitRule:
@@ -244,7 +282,8 @@ def get_rule(db: Session, user: User, rule_id: UUID) -> SplitRuleOut:
     if row is None:
         raise AppError(404, "split_rule_not_found", "Split rule not found.")
 
-    return build_rule(*row)
+    allocated = allocated_this_month(db, [rule_id])
+    return build_rule(*row, allocated.get(rule_id, 0))
 
 
 def list_rules(
@@ -268,9 +307,13 @@ def list_rules(
         )
 
     rows, total = fetch_page(db, query, page)
+    allocated = allocated_this_month(db, [rule.id for rule, *_ in rows])
 
     return Page(
-        items=[build_rule(*row) for row in rows],
+        items=[
+            build_rule(*row, allocated.get(row.SplitRule.id, 0))
+            for row in rows
+        ],
         page=page,
         page_size=PAGE_SIZE,
         total=total,
@@ -292,16 +335,13 @@ def get_summary(db: Session, user: User) -> SplitRuleSummaryOut:
             warnings=[],
         )
 
-    rules = db.scalars(
-        rules_with_destinations(user).where(SplitRule.status == "active")
-    ).all()
     segments = [
         SummarySegmentOut(
             rule_id=rule.id,
             name=rule.name,
             amount=requested_amount(rule, salary),
         )
-        for rule in rules
+        for rule in active_rules(db, user)
     ]
     total = sum(segment.amount for segment in segments)
 

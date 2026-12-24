@@ -15,6 +15,7 @@ from app.integrations.payments.signature import (
 )
 from app.services.collection_account import provider_unavailable
 from app.services.salary import record_salary
+from app.services.splits import split_if_due
 
 logger = logging.getLogger(__name__)
 
@@ -84,7 +85,9 @@ def handle_paystack_webhook(
         )
 
     try:
-        record_salary(db, reference)
+        payin = record_salary(db, reference)
     except (PaymentProviderError, PaymentRejected):
         # Not a 200, so Paystack sends the webhook again later.
         raise provider_unavailable() from None
+
+    split_if_due(db, payin)

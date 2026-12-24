@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 from app.core.security import hash_password
+from app.models.destination import Beneficiary, Wallet
 from app.models.kyc_verification import KycVerification
 from app.models.user import User
 
@@ -67,3 +68,27 @@ def webhook_body(reference, event="charge.success", **data):
     return json.dumps(
         {"event": event, "data": {"reference": reference, **data}}
     ).encode()
+
+
+def add_wallet(db, user, name="Rent"):
+    wallet = Wallet(
+        user_id=user.id, name=name, category="rent", accent_color="green"
+    )
+    db.add(wallet)
+    db.commit()
+    return wallet
+
+
+def add_beneficiary(db, user, name="Mum"):
+    beneficiary = Beneficiary(
+        user_id=user.id,
+        name=name,
+        category="family",
+        bank_code="057",
+        bank_name="Zenith Bank",
+        account_number=str(uuid4().int)[:10],
+        account_name="FUNKE ADEBAYO",
+    )
+    db.add(beneficiary)
+    db.commit()
+    return beneficiary

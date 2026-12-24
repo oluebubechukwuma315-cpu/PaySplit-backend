@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.clock import LAGOS, lagos_today
+from app.core.clock import lagos_midnight, lagos_today
 from app.integrations.payments import get_payment_provider
 from app.integrations.payments.base import ProviderPayment
 from app.models.salary import CollectionAccount, SalaryProfile
@@ -13,12 +13,14 @@ from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.salary import SalaryProfileOut, SalaryProfileRequest
 from app.services.auth import record_audit
+from app.services.kyc import is_kyc_approved
 from app.services.ledger import (
     get_or_create_account,
     new_reference,
     post_journal,
 )
 from app.services.payday import expected_salary
+from app.services.split_rule import active_rules
 
 logger = logging.getLogger(__name__)
 
@@ -28,11 +30,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------
 
 def salary_received_this_month(db: Session, user: User) -> bool:
-    month_start = datetime.combine(
-        lagos_today().replace(day=1),
-        datetime.min.time(),
-        tzinfo=LAGOS,
-    )
+    month_start = lagos_midnight(lagos_today().replace(day=1))
 
     return db.scalar(
         select(Transaction.id)
@@ -174,6 +172,7 @@ def record_salary(db: Session, provider_reference: str) -> Transaction | None:
         return None
 
     profile = db.get(SalaryProfile, owner.user_id)
+    user = db.get(User, owner.user_id)
 
     transaction = Transaction(
         user_id=owner.user_id,
@@ -186,6 +185,11 @@ def record_salary(db: Session, provider_reference: str) -> Transaction | None:
         destination_name="Salary account",
         provider_reference=provider_reference,
         completed_at=payment.paid_at or datetime.now(UTC),
+        # Decided now. A rule made next week must not split this salary
+        # as a surprise. It waits for Run Now instead.
+        auto_split_due=(
+            is_kyc_approved(db, user) and bool(active_rules(db, user))
+        ),
     )
     db.add(transaction)
 
