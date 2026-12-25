@@ -48,6 +48,23 @@ class Transfer(Base):
         nullable=True,
     )
 
+    # Which account that was, for the receipt. The beneficiary may be
+    # edited later. Empty for transfers made before we kept this.
+    account_name: Mapped[str | None] = mapped_column(
+        String(150),
+        nullable=True,
+    )
+
+    bank_name: Mapped[str | None] = mapped_column(
+        String(200),
+        nullable=True,
+    )
+
+    account_last4: Mapped[str | None] = mapped_column(
+        String(4),
+        nullable=True,
+    )
+
     # Paystack's TRF_... Once this is set, Paystack has the transfer.
     transfer_code: Mapped[str | None] = mapped_column(
         String(50),
