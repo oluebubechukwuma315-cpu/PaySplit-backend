@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     dojah_secret_key: str = ""
     dojah_base_url: str = "https://sandbox.dojah.io"
 
-        # KYC settings
+    # KYC settings
     kyc_provider: str = "fake"
     dojah_widget_id: str = ""
     dojah_webhook_secret: str = ""

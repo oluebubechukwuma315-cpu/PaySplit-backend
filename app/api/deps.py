@@ -14,6 +14,7 @@ from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.auth_session import AuthSession
 from app.models.user import User
+from app.services.kyc import is_kyc_approved
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -95,6 +96,7 @@ CurrentUser = Annotated[
     Depends(get_current_user),
 ]
 
+
 def require_admin(
     current_user: CurrentUser,
 ) -> CurrentUserContext:
@@ -115,20 +117,11 @@ AdminUser = Annotated[
 ]
 
 
-
 def require_kyc_approved(
     current_user: CurrentUser,
     db: DbSession,
 ) -> CurrentUserContext:
-    from app.models.kyc_verification import KycVerification
-
-    verification = db.scalar(
-        select(KycVerification).where(
-            KycVerification.user_id == current_user.user.id
-        )
-    )
-
-    if verification is None or verification.status != "approved":
+    if not is_kyc_approved(db, current_user.user):
         raise AppError(
             403,
             "kyc_required",
