@@ -3,7 +3,7 @@ import logging
 from fastapi import FastAPI
 from slowapi.middleware import SlowAPIMiddleware
 
-from app.api.routes import admin, auth, balances, health, kyc, profile, webhooks
+from app.api.routes import admin, auth, balances, health, kyc, profile, salary, webhooks
 from app.core.config import settings
 from app.core.errors import register_error_handlers
 from app.core.limiter import limiter
@@ -30,6 +30,7 @@ app.include_router(admin.router, prefix="/api/v1")
 app.include_router(profile.router, prefix="/api/v1")
 app.include_router(kyc.router, prefix="/api/v1")
 app.include_router(balances.router, prefix="/api/v1")
+app.include_router(salary.router, prefix="/api/v1")
 app.include_router(webhooks.router, prefix="/api/v1")
 
 # Development-only routes are not registered outside local.

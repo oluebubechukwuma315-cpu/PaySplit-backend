@@ -20,8 +20,15 @@ class Settings(BaseSettings):
     smtp_use_tls: bool = False
     resend_api_key: str = ""
 
+    # Payment settings
+    payment_provider: str = "fake"
     paystack_secret_key: str = ""
     paystack_public_key: str = ""
+    paystack_webhook_secret: str = ""
+    paystack_base_url: str = "https://api.paystack.co"
+    paystack_account_bank: str = "test-bank"
+    paystack_timeout_seconds: int = 20
+
     dojah_app_id: str = ""
     dojah_secret_key: str = ""
     dojah_base_url: str = "https://sandbox.dojah.io"
@@ -70,5 +77,29 @@ class Settings(BaseSettings):
                 )
 
         return self
+
+    @model_validator(mode="after")
+    def validate_paystack_settings(self):
+        key = self.paystack_secret_key.strip()
+
+        if self.payment_provider == "paystack" and not key:
+            raise ValueError(
+                "PAYMENT_PROVIDER is paystack but PAYSTACK_SECRET_KEY is empty"
+            )
+
+        # The fake hands out made-up account numbers. Salary paid to one
+        # of those would be lost.
+        if self.payment_provider == "fake" and self.app_env == "production":
+            raise ValueError(
+                "PAYMENT_PROVIDER can't be fake while APP_ENV is production"
+            )
+
+        if self.app_env == "local" and key.startswith("sk_live_"):
+            raise ValueError(
+                "Never use a live Paystack key while APP_ENV is local"
+            )
+
+        return self
+
 
 settings = Settings()
