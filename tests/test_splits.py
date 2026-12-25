@@ -20,9 +20,7 @@ from app.core.config import settings
 from app.core.errors import AppError
 from app.integrations.payments.fake import FakePaymentProvider
 from app.models.audit_event import AuditEvent
-from app.models.destination import Wallet
 from app.models.kyc_verification import KycVerification
-from app.models.salary import CollectionAccount
 from app.models.split import SplitAllocation, SplitExecution
 from app.models.split_rule import SplitRule
 from app.models.transaction import Transaction
@@ -35,10 +33,13 @@ from tests.helpers import (
     API_KEY,
     WEBHOOK_URL,
     add_beneficiary,
+    add_rule,
     add_wallet,
+    at_the_same_moment,
     create_user,
     login,
     old_header,
+    pay,
     webhook_body,
 )
 
@@ -83,38 +84,6 @@ def user(db):
 @pytest.fixture
 def headers(client, user):
     return login(client, user)
-
-
-def add_rule(db, user, destination, *, bp=None, amount=None, **changes):
-    is_wallet = isinstance(destination, Wallet)
-    rule = SplitRule(
-        user_id=user.id,
-        name=destination.name,
-        destination_type="wallet" if is_wallet else "beneficiary",
-        wallet_id=destination.id if is_wallet else None,
-        beneficiary_id=None if is_wallet else destination.id,
-        method="fixed" if bp is None else "percentage",
-        amount=amount,
-        percentage_bp=bp,
-        **{"priority": 10, "status": "active", **changes},
-    )
-    db.add(rule)
-    db.commit()
-    return rule
-
-
-def pay(db, provider, user, amount):
-    """Someone pays this user. Returns the provider's reference."""
-    account = db.scalar(
-        select(CollectionAccount).where(CollectionAccount.user_id == user.id)
-    )
-    if account is None:
-        collection_account_service.create_collection_account(db, user)
-        return pay(db, provider, user, amount)
-
-    return provider.receive_payment(
-        account.account_number, account.provider_customer_code, amount
-    ).reference
 
 
 def record(db, provider, user, amount=100_000 * NAIRA):
@@ -164,22 +133,6 @@ def is_due(db, payin):
 
 def error_code(response):
     return response.json()["error"]["code"]
-
-
-def at_the_same_moment(*jobs):
-    """Run each job in its own thread and session. Returns the results."""
-    results = []
-
-    def run(job):
-        with TestingSessionLocal() as session:
-            results.append(job(session))
-
-    threads = [threading.Thread(target=run, args=(job,)) for job in jobs]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join(timeout=20)
-    return results
 
 
 def slow_plan(monkeypatch):

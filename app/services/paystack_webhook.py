@@ -1,5 +1,4 @@
 import json
-import logging
 
 from sqlalchemy.orm import Session
 
@@ -14,10 +13,9 @@ from app.integrations.payments.signature import (
     old_signature_is_valid,
 )
 from app.services.collection_account import provider_unavailable
+from app.services.payouts import check_transfer
 from app.services.salary import record_salary
 from app.services.splits import split_if_due
-
-logger = logging.getLogger(__name__)
 
 
 def is_from_paystack(
@@ -43,6 +41,18 @@ def is_from_paystack(
     return False
 
 
+def handle_salary(db: Session, reference: str) -> None:
+    split_if_due(db, record_salary(db, reference))
+
+
+HANDLERS = {
+    "charge.success": handle_salary,
+    "transfer.success": check_transfer,
+    "transfer.failed": check_transfer,
+    "transfer.reversed": check_transfer,
+}
+
+
 def handle_paystack_webhook(
     db: Session,
     raw_body: bytes,
@@ -52,7 +62,7 @@ def handle_paystack_webhook(
     """Check the signature, then ask Paystack ourselves.
 
     Nothing in the body is trusted except the reference, which only
-    tells us which payment to look up.
+    tells us which payment or transfer to look up.
     """
     if not is_from_paystack(raw_body, new_signature, old_signature):
         raise AppError(
@@ -72,7 +82,7 @@ def handle_paystack_webhook(
             "Webhook payload is invalid.",
         ) from None
 
-    if event != "charge.success":
+    if event not in HANDLERS:
         return
 
     reference = data.get("reference") if isinstance(data, dict) else None
@@ -85,9 +95,7 @@ def handle_paystack_webhook(
         )
 
     try:
-        payin = record_salary(db, reference)
+        HANDLERS[event](db, reference)
     except (PaymentProviderError, PaymentRejected):
         # Not a 200, so Paystack sends the webhook again later.
         raise provider_unavailable() from None
-
-    split_if_due(db, payin)

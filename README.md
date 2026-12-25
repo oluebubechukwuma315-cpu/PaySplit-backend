@@ -27,6 +27,7 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - Beneficiaries, with the account name checked at the bank
 - Split rules that say where salary should go
 - Automatic splits when salary arrives, and Run Now
+- Transfers to beneficiaries' banks that are safe to retry
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack
@@ -333,7 +334,7 @@ A confirmed salary is split by the user's active rules, in priority order. The c
 
 - Each rule gets its **full** amount or is skipped. Never part of it. What's left stays in the salary account.
 - Percentages are of the original payment, rounded down to a whole kobo.
-- Wallet money moves at once. Beneficiary money is set aside as `pending`. Transfers to banks aren't built yet, so it stays `pending`, and so does its split.
+- Wallet money moves at once. Beneficiary money is set aside as `pending`, and the worker sends it to the bank. The split is `pending` until every transfer has finished.
 - `TIER1_SINGLE_TRANSFER_LIMIT` and `TIER1_DAILY_OUTGOING_LIMIT` apply to beneficiaries only. A day is a day in Lagos.
 - A salary can be split **once**. `split_executions.payin_id` is unique, so the database refuses a second split.
 - A split is one database transaction. If anything fails, nothing happened, and the worker tries again.
@@ -345,6 +346,46 @@ A confirmed salary is split by the user's active rules, in priority order. The c
 | The server stops before the split | The worker splits it about a minute later |
 
 The app calls `GET /splits/preview`, shows the plan, then sends its `payin_id` to `POST /splits/run`. A double tap returns the same split with 200 instead of 201.
+
+## Payouts
+
+The worker sends the money that a split set aside. Nothing else does: no endpoint and no webhook.
+
+**Not checked against Paystack yet.** It's built from their published spec and tested with the fake provider. Before real use, check in the sandbox that sending the same reference twice doesn't pay twice. The rest depends on it.
+
+- A transfer keeps the same reference forever.
+- We save that we're about to send **before** we send. If the server dies halfway, the next try asks Paystack first.
+- A timeout isn't a failure. The transfer becomes `retrying`, and we ask again after 1, 5, 15 and then every 60 minutes.
+- Only Paystack's answer to `GET /transfer/verify` decides if it was paid. Webhooks only tell us to ask.
+- PaySplit pays Paystack's transfer fee.
+
+| What happened | Transaction | The money |
+|---|---|---|
+| On its way | `pending` | Set aside |
+| We don't know yet | `retrying` | Set aside |
+| Paid | `success` | Gone to the bank |
+| Not paid | `failed` | Back in the salary account |
+| Paid, then sent back by the bank | `reversed` | Back in the salary account |
+
+We give up only if 24 hours have passed **and** Paystack says it has never seen the transfer.
+
+These errors in the worker's log need a person:
+
+| Log | What to do |
+|---|---|
+| `Transfer is unclear`, again and again | Look at the error next to it. A low Paystack balance shows up here |
+| `Paystack wants a code typed in` | Turn off OTP for transfers on the Paystack account |
+| `Paystack lost a transfer` | Look the reference up in the Paystack dashboard. It's never sent again by itself |
+| `Transfer finished differently at Paystack` | Compare the two. The ledger isn't changed |
+| `Paystack's balance is wrong` | Find out why. The ledger isn't changed |
+
+With the fake provider every transfer succeeds, except to account number `0000000001`, which always fails.
+
+### Daily check
+
+Once a day after 01:00 in Lagos, the worker looks for salaries whose webhook never arrived, and compares Paystack's balance with the ledger. It doesn't run with the fake provider.
+
+The balance comparison can raise false alarms until we've seen how Paystack behaves: when it takes the money and the fee, and what happens when PaySplit adds its own money to the balance.
 
 ### Worker
 
@@ -540,6 +581,7 @@ PaySplit-backend/
 - Nigerian KYC verification through Dojah is implemented.
 - The fake KYC provider supports offline development and automated testing.
 - Every payment into a salary account counts as salary.
-- Paystack transfers aren't built. Money for beneficiaries is set aside, but nothing sends it to a bank yet.
+- Transfers haven't been checked against the Paystack sandbox yet.
+- A failed transfer's money goes back to the salary account. There's no way to send it again until the next salary.
 - The `VerifiedUser` dependency is available for protecting future money-moving endpoints.
 - Tier 1 transfer limits are configurable in kobo. Their final business values must be confirmed before enforcement.

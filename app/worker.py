@@ -11,13 +11,15 @@ import threading
 
 import app.models  # noqa: F401  (every table must be known)
 from app.db.session import SessionLocal
+from app.services.payouts import send_due_transfers
+from app.services.reconciliation import run_daily_check
 from app.services.splits import split_due_payins
 
 logger = logging.getLogger(__name__)
 
 SECONDS_BETWEEN_RUNS = 10
 
-JOBS = [split_due_payins]
+JOBS = [split_due_payins, send_due_transfers, run_daily_check]
 
 
 def run_jobs() -> None:
