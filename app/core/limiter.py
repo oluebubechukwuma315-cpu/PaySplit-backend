@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from limits import parse
+from limits import RateLimitItem, parse
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 
@@ -12,15 +12,20 @@ limiter = Limiter(
 )
 
 ACCOUNT_LOOKUPS = parse("30/hour")
+STATEMENTS = parse("20/hour")
 
 
-def allow_account_lookup(user_id: UUID) -> bool:
-    """Count one bank account lookup. Per user, whatever their IP."""
+def allow(limit: RateLimitItem, name: str, user_id: UUID) -> bool:
+    """Count one use. Per user, whatever their IP."""
     if not limiter.enabled:
         return True
 
-    return limiter.limiter.hit(
-        ACCOUNT_LOOKUPS,
-        "account-lookup",
-        str(user_id),
-    )
+    return limiter.limiter.hit(limit, name, str(user_id))
+
+
+def allow_account_lookup(user_id: UUID) -> bool:
+    return allow(ACCOUNT_LOOKUPS, "account-lookup", user_id)
+
+
+def allow_statement(user_id: UUID) -> bool:
+    return allow(STATEMENTS, "statement", user_id)

@@ -10,3 +10,4 @@ pyjwt
 slowapi
 phonenumbers
 httpx
+fpdf2

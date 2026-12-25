@@ -169,3 +169,17 @@ class Transaction(Base):
         DateTime(timezone=True),
         nullable=True,
     )
+
+    @property
+    def direction(self) -> str:
+        """in, out, or internal when the money stays inside PaySplit."""
+        return {"salary_in": "in", "beneficiary_transfer": "out"}.get(
+            self.type, "internal"
+        )
+
+    @property
+    def destination_type(self) -> str:
+        return {
+            "wallet_allocation": "wallet",
+            "beneficiary_transfer": "beneficiary",
+        }.get(self.type, "salary")
