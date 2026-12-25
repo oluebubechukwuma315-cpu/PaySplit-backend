@@ -1,6 +1,7 @@
 import logging
+import re
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 from urllib.parse import quote
 
 import httpx
@@ -13,6 +14,7 @@ from app.integrations.payments.base import (
     ProviderAccount,
     ProviderCustomer,
     ProviderPayment,
+    ProviderTransfer,
 )
 
 logger = logging.getLogger(__name__)
@@ -23,7 +25,13 @@ OUR_PROBLEM = {401, 403, 408, 429}
 # How Paystack words "no such thing", in lowercase.
 NOT_FOUND = ("not found", "could not resolve")
 
+# The only refusals that are about the person being paid. Anything else,
+# such as a low balance, would hit every transfer, so it's our problem.
+BAD_RECIPIENT = {"invalid_transfer_recipient"}
+
 BANK_LIST_SECONDS = 24 * 60 * 60
+
+PAGE_SIZE = 100
 
 
 class NotFound(PaymentRejected):
@@ -67,6 +75,35 @@ def parse_payment(data: dict) -> ProviderPayment:
     )
 
 
+def parse_transfer(data: dict) -> ProviderTransfer:
+    amount = data["amount"]
+    # Paystack's samples have this, but its spec doesn't promise it.
+    fee = data.get("fee_charged") or 0
+
+    if type(amount) is not int or type(fee) is not int or fee < 0:
+        raise ValueError("Amounts must be whole kobo.")
+
+    return ProviderTransfer(
+        reference=data["reference"],
+        status=data["status"],
+        amount=amount,
+        fee=fee,
+        currency=data["currency"],
+        transfer_code=data["transfer_code"],
+        recipient_code=data["recipient"]["recipient_code"],
+    )
+
+
+def parse_naira_balance(data: list[dict]) -> int:
+    for item in data:
+        if item["currency"] == "NGN":
+            if type(item["balance"]) is not int:
+                raise ValueError("Amounts must be whole kobo.")
+            return item["balance"]
+
+    raise ValueError("No naira balance.")
+
+
 def parse_banks(data: list[dict]) -> list[Bank]:
     """Banks we can send money to, one for each code."""
     names: dict[str, list[str]] = {}
@@ -93,18 +130,26 @@ def raise_for_refusal(response: httpx.Response) -> None:
     except ValueError:
         body = {}
 
+    status = response.status_code
     message = str(body.get("message", "")).lower()
 
-    if response.status_code in (400, 404, 422) and any(
+    # Only a plain code is safe to log. A sentence may hold a name.
+    code = str(body.get("code") or "")
+    if not re.fullmatch(r"[a-z0-9_]{1,60}", code):
+        code = ""
+
+    if status in (400, 404, 422) and any(
         words in message for words in NOT_FOUND
     ):
-        raise NotFound("Not found")
+        raise NotFound("Not found", code, status)
 
     # Paystack can answer 400, not only 401, when the key is wrong.
-    if response.status_code in OUR_PROBLEM or "invalid key" in message:
+    if status in OUR_PROBLEM or "invalid key" in message:
         raise PaymentProviderError("Paystack did not accept our key or rate")
 
-    raise PaymentRejected(f"Paystack answered {response.status_code}")
+    raise PaymentRejected(
+        f"Paystack answered {status} {code}".strip(), code, status
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -147,12 +192,13 @@ class PaystackProvider:
         except NotFound:
             raise
 
-        except (PaymentRejected, PaymentProviderError):
+        except (PaymentRejected, PaymentProviderError) as exc:
             logger.error(
-                "Paystack refused: method=%s path=%s status=%s",
+                "Paystack refused: method=%s path=%s status=%s code=%s",
                 method,
                 path,
                 response.status_code,
+                getattr(exc, "code", ""),
             )
             raise
 
@@ -277,3 +323,108 @@ class PaystackProvider:
             )
         except NotFound:
             return None
+
+    def create_recipient(
+        self,
+        name: str,
+        account_number: str,
+        bank_code: str,
+    ) -> str:
+        try:
+            return self._request(
+                "POST",
+                "/transferrecipient",
+                lambda data: data["recipient_code"],
+                json={
+                    "type": "nuban",
+                    "name": name,
+                    "account_number": account_number,
+                    "bank_code": bank_code,
+                    "currency": "NGN",
+                },
+            )
+        except NotFound:
+            raise
+        except PaymentRejected as exc:
+            # The bank knew this account when the user added it. Any
+            # other refusal is more likely our mistake than theirs.
+            raise PaymentProviderError(str(exc)) from None
+
+    def send_transfer(
+        self,
+        amount: int,
+        recipient_code: str,
+        reference: str,
+        reason: str,
+    ) -> str:
+        try:
+            return self._request(
+                "POST",
+                "/transfer",
+                lambda data: data["transfer_code"],
+                json={
+                    "source": "balance",
+                    "currency": "NGN",
+                    "amount": amount,
+                    "recipient": recipient_code,
+                    "reference": reference,
+                    "reason": reason,
+                },
+            )
+        except PaymentRejected as exc:
+            if exc.code in BAD_RECIPIENT:
+                raise
+            raise PaymentProviderError(str(exc)) from None
+
+    def get_transfer(self, reference: str) -> ProviderTransfer | None:
+        try:
+            transfer = self._request(
+                "GET",
+                f"/transfer/verify/{quote(reference, safe='')}",
+                parse_transfer,
+            )
+        except PaymentRejected as exc:
+            # "Never seen it" lets us send again or give money back, so
+            # accept nothing less than a clear 404.
+            if isinstance(exc, NotFound) and exc.status == 404:
+                return None
+            raise PaymentProviderError(str(exc)) from None
+
+        if transfer.reference != reference:
+            raise PaymentProviderError("Transfer reference mismatch")
+
+        return transfer
+
+    def list_salary_payments(self, since: datetime) -> list[str]:
+        def read(data: list[dict]) -> dict[str, bool]:
+            return {
+                item["reference"]: item["status"] == "success"
+                and item["channel"] == "dedicated_nuban"
+                for item in data
+            }
+
+        seen: dict[str, bool] = {}
+        page = 1
+
+        while True:
+            found = self._request(
+                "GET",
+                "/transaction",
+                read,
+                params={
+                    "status": "success",
+                    "channel": "dedicated_nuban",
+                    "from": since.astimezone(UTC).isoformat(),
+                    "per_page": PAGE_SIZE,
+                    "page": page,
+                },
+            )
+            # Also stops if Paystack ever gives us the same page again.
+            if found.keys() <= seen.keys():
+                return [ref for ref, is_salary in seen.items() if is_salary]
+
+            seen |= found
+            page += 1
+
+    def get_balance(self) -> int:
+        return self._request("GET", "/balance", parse_naira_balance)

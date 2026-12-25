@@ -10,6 +10,12 @@ class PaymentProviderError(Exception):
 class PaymentRejected(Exception):
     """The provider clearly refused this request."""
 
+    def __init__(self, message: str, code: str = "", status: int = 0):
+        super().__init__(message)
+        # The provider's own word for it, such as invalid_transfer_recipient.
+        self.code = code
+        self.status = status
+
 
 @dataclass
 class ProviderCustomer:
@@ -41,6 +47,19 @@ class ProviderPayment:
 
 
 @dataclass
+class ProviderTransfer:
+    """What the provider says about a transfer we sent. Kobo."""
+
+    reference: str
+    status: str
+    amount: int
+    fee: int
+    currency: str
+    transfer_code: str
+    recipient_code: str
+
+
+@dataclass
 class Bank:
     code: str
     name: str
@@ -69,4 +88,43 @@ class PaymentProvider(Protocol):
         bank_code: str,
     ) -> str | None:
         """The account holder's name, or None if there's no such account."""
+        ...
+
+    def create_recipient(
+        self,
+        name: str,
+        account_number: str,
+        bank_code: str,
+    ) -> str:
+        """The provider's code for this bank account."""
+        ...
+
+    def send_transfer(
+        self,
+        amount: int,
+        recipient_code: str,
+        reference: str,
+        reason: str,
+    ) -> str:
+        """Ask for money to be sent. Returns the provider's transfer code.
+
+        That only means "received". Whether it was paid is get_transfer's
+        answer.
+
+        PaymentRejected means this recipient can't be paid. Everything
+        else is a PaymentProviderError, and it may or may not have been
+        sent.
+        """
+        ...
+
+    def get_transfer(self, reference: str) -> ProviderTransfer | None:
+        """None only if the provider says it has never seen it."""
+        ...
+
+    def list_salary_payments(self, since: datetime) -> list[str]:
+        """References of successful payments into salary accounts."""
+        ...
+
+    def get_balance(self) -> int:
+        """What the provider holds for us."""
         ...

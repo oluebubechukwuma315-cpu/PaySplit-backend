@@ -319,6 +319,230 @@ def test_a_failed_lookup_does_not_log_the_account(connect, caplog):
 
 
 # --------------------------------------------------
+# TRANSFERS
+# --------------------------------------------------
+
+REFERENCE = "pay-20261225-4f9a1c07be32"
+
+TRANSFER = {
+    "amount": 100000,
+    "currency": "NGN",
+    "reference": REFERENCE,
+    "status": "success",
+    "transfer_code": "TRF_8opchtrhtjlfz90n",
+    "recipient": {"recipient_code": "RCP_gd9vgag7n5lr5ix"},
+    "fee_charged": 1000,
+}
+
+
+def send(provider):
+    return provider.send_transfer(
+        100000, "RCP_gd9vgag7n5lr5ix", REFERENCE, "Upkeep"
+    )
+
+
+def test_create_recipient(connect):
+    provider, server = connect({"recipient_code": "RCP_m7ljkv8leesep7p"})
+
+    code = provider.create_recipient("FUNKE ADEBAYO", "0123454857", "057")
+
+    assert code == "RCP_m7ljkv8leesep7p"
+    assert server.requests[0].url.path == "/transferrecipient"
+    assert json.loads(server.requests[0].content) == {
+        "type": "nuban",
+        "name": "FUNKE ADEBAYO",
+        "account_number": "0123454857",
+        "bank_code": "057",
+        "currency": "NGN",
+    }
+
+
+def test_only_an_unknown_account_is_refused(connect):
+    def refused_with(message):
+        provider, _ = connect(
+            status_code=400, body={"status": False, "message": message}
+        )
+        provider.create_recipient("FUNKE ADEBAYO", "0123454857", "057")
+
+    with pytest.raises(PaymentRejected):
+        refused_with("Could not resolve account name")
+    with pytest.raises(PaymentProviderError):
+        refused_with("Something new")
+
+
+def test_send_transfer(connect):
+    # The real answer has a number here, not the recipient's details.
+    provider, server = connect({**TRANSFER, "recipient": 56824902})
+
+    assert send(provider) == "TRF_8opchtrhtjlfz90n"
+    assert server.requests[0].url.path == "/transfer"
+    assert json.loads(server.requests[0].content) == {
+        "source": "balance",
+        "currency": "NGN",
+        "amount": 100000,
+        "recipient": "RCP_gd9vgag7n5lr5ix",
+        "reference": REFERENCE,
+        "reason": "Upkeep",
+    }
+
+
+def test_a_bad_recipient_is_refused(connect):
+    provider, _ = connect(
+        status_code=400,
+        body={
+            "status": False,
+            "message": "Recipient specified is invalid",
+            "code": "invalid_transfer_recipient",
+        },
+    )
+
+    with pytest.raises(PaymentRejected):
+        send(provider)
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"error": httpx.ReadTimeout("slow")},
+        {"status_code": 500},
+        {"status_code": 401},
+        {"status_code": 429},
+        {
+            "status_code": 400,
+            "body": {
+                "status": False,
+                "message": "Your balance is not enough",
+                "code": "insufficient_balance",
+            },
+        },
+        {
+            "status_code": 400,
+            "body": {"status": False, "message": "Something new"},
+        },
+        {"data": {}},
+    ],
+    ids=str,
+)
+def test_everything_else_may_have_been_sent(connect, answer):
+    provider, _ = connect(**answer)
+
+    with pytest.raises(PaymentProviderError):
+        send(provider)
+
+
+def test_get_transfer(connect):
+    provider, server = connect(TRANSFER)
+
+    transfer = provider.get_transfer(REFERENCE)
+
+    assert server.requests[0].url.path == f"/transfer/verify/{REFERENCE}"
+    assert (transfer.status, transfer.amount, transfer.fee) == (
+        "success", 100000, 1000,
+    )
+    assert transfer.recipient_code == "RCP_gd9vgag7n5lr5ix"
+
+
+def test_a_transfer_without_a_fee(connect):
+    provider, _ = connect({**TRANSFER, "fee_charged": None})
+
+    assert provider.get_transfer(REFERENCE).fee == 0
+
+
+def test_a_transfer_paystack_never_saw(connect):
+    provider, _ = connect(
+        status_code=404,
+        body={"status": False, "message": "Transfer not found"},
+    )
+
+    assert provider.get_transfer(REFERENCE) is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"status_code": 404, "body": {"status": False}},
+        {
+            "status_code": 400,
+            "body": {"status": False, "message": "Merchant not found"},
+        },
+        {"status_code": 403},
+        {"data": {**TRANSFER, "reference": "another"}},
+        {"data": {**TRANSFER, "amount": 1000.5}},
+        {"data": {**TRANSFER, "fee_charged": -1}},
+        {"data": {**TRANSFER, "recipient": 56824902}},
+    ],
+    ids=str,
+)
+def test_only_a_clear_404_means_never_seen(connect, answer):
+    provider, _ = connect(**answer)
+
+    with pytest.raises(PaymentProviderError):
+        provider.get_transfer(REFERENCE)
+
+
+def test_refusal_codes_are_logged_but_never_sentences(connect, caplog):
+    for code, logged in (
+        ("insufficient_balance", True),
+        ("Funke Adebayo is blocked", False),
+    ):
+        provider, _ = connect(
+            status_code=400,
+            body={"status": False, "message": "No", "code": code},
+        )
+        with pytest.raises(PaymentProviderError) as error:
+            send(provider)
+
+        assert (code in caplog.text) is logged
+        assert (code in str(error.value)) is logged
+
+
+def test_list_salary_payments_reads_every_page(monkeypatch):
+    monkeypatch.setattr(settings, "paystack_secret_key", KEY)
+    pages = {
+        "1": [
+            {**PAYMENT, "reference": "a"},
+            {**PAYMENT, "reference": "b", "channel": "card"},
+        ],
+        "2": [{**PAYMENT, "reference": "c"}],
+    }
+    requests = []
+
+    def answer(request):
+        requests.append(request.url.params)
+        data = pages.get(request.url.params["page"], [])
+        return httpx.Response(200, json={"status": True, "data": data})
+
+    provider = PaystackProvider(httpx.MockTransport(answer))
+    since = datetime(2026, 12, 24, tzinfo=UTC)
+
+    assert provider.list_salary_payments(since) == ["a", "c"]
+    assert len(requests) == 3
+    assert requests[0]["from"] == "2026-12-24T00:00:00+00:00"
+    assert requests[0]["channel"] == "dedicated_nuban"
+
+
+def test_the_same_page_again_does_not_loop(connect):
+    provider, server = connect([PAYMENT])
+
+    assert len(provider.list_salary_payments(datetime.now(UTC))) == 1
+    assert len(server.requests) == 2
+
+
+def test_get_balance(connect):
+    provider, _ = connect(
+        [
+            {"currency": "USD", "balance": 5},
+            {"currency": "NGN", "balance": 1700000},
+        ]
+    )
+    assert provider.get_balance() == 1700000
+
+    provider, _ = connect([{"currency": "USD", "balance": 5}])
+    with pytest.raises(PaymentProviderError):
+        provider.get_balance()
+
+
+# --------------------------------------------------
 # SETTINGS
 # --------------------------------------------------
 
