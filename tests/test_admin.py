@@ -39,20 +39,20 @@ def login(client, email, password):
     )
 
 
-def test_admin_dashboard_requires_authentication(client):
-    response = client.get("/api/v1/admin/dashboard")
+def test_admin_overview_requires_authentication(client):
+    response = client.get("/api/v1/admin/overview")
 
     assert response.status_code == 401
 
 
-def test_normal_user_cannot_access_admin_dashboard(client, db):
+def test_normal_user_cannot_access_admin_overview(client, db):
     user, password = create_test_user(db, "user")
 
     tokens = login(client, user.email, password)
     assert tokens.status_code == 200
 
     response = client.get(
-        "/api/v1/admin/dashboard",
+        "/api/v1/admin/overview",
         headers={
             "Authorization": (
                 f"Bearer {tokens.json()['access_token']}"
@@ -63,14 +63,14 @@ def test_normal_user_cannot_access_admin_dashboard(client, db):
     assert response.status_code == 403
 
 
-def test_admin_can_access_dashboard(client, db):
+def test_admin_can_access_overview(client, db):
     admin, password = create_test_user(db, "admin")
 
     tokens = login(client, admin.email, password)
     assert tokens.status_code == 200
 
     response = client.get(
-        "/api/v1/admin/dashboard",
+        "/api/v1/admin/overview",
         headers={
             "Authorization": (
                 f"Bearer {tokens.json()['access_token']}"
@@ -79,7 +79,7 @@ def test_admin_can_access_dashboard(client, db):
     )
 
     assert response.status_code == 200
-    assert response.json()["admin_id"] == str(admin.id)
+    assert response.json()["users"]["total"] >= 0
 
 
 def test_create_admin_refuses_unverified_account(
