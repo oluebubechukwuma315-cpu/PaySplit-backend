@@ -30,6 +30,8 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - Transfers to beneficiaries' banks that are safe to retry
 - Dashboard, monthly chart and searchable transaction history
 - PDF receipts, and CSV or PDF statements that match the ledger
+- In-app notifications and emails about money, with preferences
+- Payday reminders and monthly summaries
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack
