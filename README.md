@@ -19,6 +19,7 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - Signed Dojah webhook processing
 - KYC audit events and email notifications
 - Fake KYC provider for automated testing
+- Double-entry ledger that records every movement of money
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack
@@ -240,6 +241,17 @@ Consequently, an account with a different name can enter `pending_review` even w
 
 The sandbox result should not be treated as a substitute for production verification testing.
 
+## Ledger
+
+Balances are never stored. Each account's balance is the sum of its ledger entries.
+
+- Every movement is a journal whose debits equal its credits.
+- Journals are written only by `post_journal` in `app/services/ledger.py`. The caller commits.
+- The models refuse to change or delete journals and entries. A mistake is fixed with an opposite journal. Raw SQL and bulk updates skip this protection, so never use them on ledger tables.
+- All amounts are whole kobo.
+- Code that locks accounts must lock the salary account before a wallet.
+- `check_ledger` returns a list of problems. An empty list means the ledger is healthy.
+
 ## API Endpoints
 
 Base URL: `/api/v1`
@@ -274,6 +286,12 @@ Base URL: `/api/v1`
 | POST | `/kyc/session` | Start a verification session |
 | POST | `/kyc/verify` | Fetch and process verification result |
 | POST | `/webhooks/dojah` | Receive Dojah webhook |
+
+### Balances
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/balances` | Get salary, wallet and in-transit totals in kobo |
 
 ### Administration
 
@@ -360,6 +378,6 @@ PaySplit-backend/
 - Nigerian KYC verification through Dojah is implemented.
 - The fake KYC provider supports offline development and automated testing.
 - Paystack integration is not yet documented as a completed feature.
-- Wallet, transfer, payment, beneficiary and split execution endpoints are not yet part of the current API.
+- The ledger and `GET /balances` exist, but nothing posts to the ledger yet. Wallet, transfer, payment, beneficiary and split execution endpoints are not yet part of the current API.
 - The `VerifiedUser` dependency is available for protecting future money-moving endpoints.
 - Tier 1 transfer limits are configurable in kobo. Their final business values must be confirmed before enforcement.
