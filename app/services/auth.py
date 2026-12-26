@@ -20,13 +20,13 @@ from app.core.security import (
     hash_token,
     verify_password,
 )
-from app.integrations.email import send_email
 from app.integrations.email.base import EmailMessage
 from app.models.audit_event import AuditEvent
 from app.models.auth_session import AuthSession
 from app.models.one_time_code import OneTimeCode
 from app.models.user import User
 from app.schemas.auth import UserOut
+from app.services.email_queue import queue_code, queue_email
 from app.services.messages import password_changed
 
 logger = logging.getLogger(__name__)
@@ -34,20 +34,6 @@ logger = logging.getLogger(__name__)
 
 def utc_now():
     return datetime.now(UTC)
-
-
-def safe_send_email(to, subject, html, text=""):
-    """Send email without undoing an already committed database operation."""
-    try:
-        send_email(to=to, subject=subject, html=html, text=text)
-    except Exception:
-        logger.exception("Could not send email to %s", to)
-
-
-def send_if_due(email: EmailMessage | None) -> None:
-    """Send what notify() returned. Only after the commit."""
-    if email is not None:
-        safe_send_email(email.to, email.subject, email.html, email.text)
 
 
 def record_audit(
@@ -204,14 +190,16 @@ def register_user(
         record_audit(
             db, "signup_existing_email", user.id, ip, user_agent
         )
-        db.commit()
-
-        safe_send_email(
-            email,
-            "You already have a PaySplit account",
-            "<p>An account already exists. Please sign in or reset your password.</p>",
-            "An account already exists. Please sign in or reset your password.",
+        queue_email(
+            db,
+            EmailMessage(
+                email,
+                "You already have a PaySplit account",
+                "<p>An account already exists. Please sign in or reset your password.</p>",
+                "An account already exists. Please sign in or reset your password.",
+            ),
         )
+        db.commit()
 
         return {
             "message": "Check your email for a verification code."
@@ -237,14 +225,16 @@ def register_user(
     code = issue_code(db, user, "verify_email")
 
     record_audit(db, "signup", user.id, ip, user_agent)
-    db.commit()
-
-    safe_send_email(
-        email,
-        "Your PaySplit verification code",
-        f"<p>Your verification code is <strong>{code}</strong>.</p>",
-        f"Your PaySplit verification code is {code}.",
+    queue_code(
+        db,
+        EmailMessage(
+            email,
+            "Your PaySplit verification code",
+            f"<p>Your verification code is <strong>{code}</strong>.</p>",
+            f"Your PaySplit verification code is {code}.",
+        ),
     )
+    db.commit()
 
     return {
         "message": "Check your email for a verification code."
@@ -283,14 +273,16 @@ def verify_email(
     record_audit(
         db, "email_verified", user.id, ip, user_agent
     )
-    db.commit()
-
-    safe_send_email(
-        user.email,
-        "Welcome to PaySplit",
-        "<p>Your email has been verified. Welcome to PaySplit!</p>",
-        "Your email has been verified. Welcome to PaySplit!",
+    queue_email(
+        db,
+        EmailMessage(
+            user.email,
+            "Welcome to PaySplit",
+            "<p>Your email has been verified. Welcome to PaySplit!</p>",
+            "Your email has been verified. Welcome to PaySplit!",
+        ),
     )
+    db.commit()
 
     return tokens
 
@@ -315,14 +307,16 @@ def resend_verification_code(
             ip,
             user_agent,
         )
-        db.commit()
-
-        safe_send_email(
-            user.email,
-            "Your PaySplit verification code",
-            f"<p>Your new code is <strong>{code}</strong>.</p>",
-            f"Your new verification code is {code}.",
+        queue_code(
+            db,
+            EmailMessage(
+                user.email,
+                "Your PaySplit verification code",
+                f"<p>Your new code is <strong>{code}</strong>.</p>",
+                f"Your new verification code is {code}.",
+            ),
         )
+        db.commit()
 
     return {
         "message": "If the account exists and needs verification, a code will be sent."
@@ -391,15 +385,18 @@ def login_user(
                 db, "account_locked", user.id, ip, user_agent
             )
 
-        db.commit()
-
         if locked:
-            safe_send_email(
-                user.email,
-                "PaySplit sign-in paused",
-                "<p>Sign-in to your account has been temporarily paused.</p>",
-                "Sign-in to your PaySplit account has been temporarily paused.",
+            queue_email(
+                db,
+                EmailMessage(
+                    user.email,
+                    "PaySplit sign-in paused",
+                    "<p>Sign-in to your account has been temporarily paused.</p>",
+                    "Sign-in to your PaySplit account has been temporarily paused.",
+                ),
             )
+
+        db.commit()
 
         raise AppError(
             401,
@@ -574,14 +571,16 @@ def forgot_password(
             ip,
             user_agent,
         )
-        db.commit()
-
-        safe_send_email(
-            user.email,
-            "Reset your PaySplit password",
-            f"<p>Your password reset code is <strong>{code}</strong>.</p>",
-            f"Your password reset code is {code}.",
+        queue_code(
+            db,
+            EmailMessage(
+                user.email,
+                "Reset your PaySplit password",
+                f"<p>Your password reset code is <strong>{code}</strong>.</p>",
+                f"Your password reset code is {code}.",
+            ),
         )
+        db.commit()
 
     return {
         "message": "If the account exists, password reset instructions will be sent."
@@ -641,14 +640,16 @@ def reset_password(
         user_agent,
     )
     password_changed(db, user)
-    db.commit()
-
-    safe_send_email(
-        user.email,
-        "Your PaySplit password was changed",
-        "<p>Your password has been changed successfully.</p>",
-        "Your PaySplit password has been changed.",
+    queue_email(
+        db,
+        EmailMessage(
+            user.email,
+            "Your PaySplit password was changed",
+            "<p>Your password has been changed successfully.</p>",
+            "Your PaySplit password has been changed.",
+        ),
     )
+    db.commit()
 
 
 def change_password(
@@ -707,11 +708,13 @@ def change_password(
         user_agent,
     )
     password_changed(db, user)
-    db.commit()
-
-    safe_send_email(
-        user.email,
-        "Your PaySplit password was changed",
-        "<p>Your password has been changed successfully.</p>",
-        "Your PaySplit password has been changed.",
+    queue_email(
+        db,
+        EmailMessage(
+            user.email,
+            "Your PaySplit password was changed",
+            "<p>Your password has been changed successfully.</p>",
+            "Your PaySplit password has been changed.",
+        ),
     )
+    db.commit()

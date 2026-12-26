@@ -13,6 +13,7 @@ from app.models.notification import (
     NotificationPreference as NotificationPreference,
 )
 from app.models.one_time_code import OneTimeCode as OneTimeCode
+from app.models.queued_email import QueuedEmail as QueuedEmail
 from app.models.salary import CollectionAccount as CollectionAccount
 from app.models.salary import SalaryProfile as SalaryProfile
 from app.models.split import SplitAllocation as SplitAllocation

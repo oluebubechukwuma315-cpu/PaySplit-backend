@@ -1,7 +1,7 @@
 """The words we use, one function for each event.
 
-Each saves the message and returns the email to send after the commit,
-if there is one. Never put a full account number, BVN or code in here.
+Each saves the message and queues its email. The caller commits. Never
+put a full account number, BVN or code in here.
 """
 
 from datetime import UTC, datetime
@@ -10,7 +10,6 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from app.core.text import format_moment, format_naira
-from app.integrations.email.base import EmailMessage
 from app.models.kyc_verification import KycVerification
 from app.models.split import SplitAllocation, SplitExecution
 from app.models.transaction import Transaction
@@ -44,11 +43,11 @@ def salary_received(
     db: Session,
     user: User,
     transaction: Transaction,
-) -> EmailMessage | None:
+) -> None:
     amount = format_naira(transaction.amount)
     source = transaction.source_name or "your employer"
 
-    return notify(
+    notify(
         db,
         user,
         "salary_received",
@@ -73,7 +72,7 @@ def split_finished(
     user: User,
     execution: SplitExecution,
     allocations: list[SplitAllocation],
-) -> EmailMessage | None:
+) -> None:
     problems = [
         describe_problem(allocation)
         for allocation in sorted(allocations, key=lambda a: a.priority)
@@ -83,7 +82,7 @@ def split_finished(
     done = f"{total - len(problems)} of {total}"
     noun = "rule" if total == 1 else "rules"
 
-    return notify(
+    notify(
         db,
         user,
         "split_completed",
@@ -99,7 +98,7 @@ def transfer_paid(
     user: User,
     transaction: Transaction,
     transfer: Transfer,
-) -> EmailMessage | None:
+) -> None:
     amount = format_naira(transaction.amount)
     # The account that was really paid. Empty for old transfers.
     account = []
@@ -109,7 +108,7 @@ def transfer_paid(
             f"Account: {transfer.account_name}, {transfer.bank_name}, {hidden}"
         ]
 
-    return notify(
+    notify(
         db,
         user,
         "transfer_receipt",
@@ -129,7 +128,7 @@ def transfer_not_paid(
     db: Session,
     user: User,
     transaction: Transaction,
-) -> EmailMessage | None:
+) -> None:
     amount = format_naira(transaction.amount)
     name = transaction.destination_name
     back = "The money is back in your salary account."
@@ -143,7 +142,7 @@ def transfer_not_paid(
         if transaction.failure_reason == "account_refused":
             body += " Please check their account details."
 
-    return notify(
+    notify(
         db,
         user,
         "transfer_failed",
@@ -159,10 +158,10 @@ def transfer_delayed(
     db: Session,
     user: User,
     transaction: Transaction,
-) -> EmailMessage | None:
+) -> None:
     amount = format_naira(transaction.amount)
 
-    return notify(
+    notify(
         db,
         user,
         "transfer_delayed",
@@ -183,7 +182,7 @@ def identity_decided(
     verification: KycVerification,
     approved: bool,
 ) -> None:
-    """Only in the app. KYC sends its own emails."""
+    """KYC sends its own emails."""
     notify(
         db,
         user,
@@ -200,11 +199,12 @@ def identity_decided(
             if approved
             else "Please contact PaySplit support."
         ),
+        own_email=True,
     )
 
 
 def password_changed(db: Session, user: User) -> None:
-    """Only in the app. The password functions send their own email."""
+    """The password functions send their own email."""
     notify(
         db,
         user,
@@ -216,4 +216,5 @@ def password_changed(db: Session, user: User) -> None:
             f"This was on {format_moment(datetime.now(UTC))}. If it wasn't"
             " you, reset your password now."
         ),
+        own_email=True,
     )

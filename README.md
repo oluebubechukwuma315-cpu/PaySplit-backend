@@ -33,6 +33,7 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - PDF receipts, and CSV or PDF statements that match the ledger
 - In-app notifications and emails about money, with preferences
 - Payday reminders and monthly summaries
+- Email queue: no request waits for the email server, and failed emails are tried again
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack
@@ -414,9 +415,27 @@ Admins look at everything and change almost nothing: they decide KYC reviews and
 
 With the fake provider the money arrives at once. With Paystack it needs a key that starts with `sk_test_`. **Paying from Paystack's demo bank hasn't been tried yet.**
 
+## Emails
+
+Requests never talk to the email server. `queue_email` in `app/services/email_queue.py` saves the email in `queued_emails`, in the same database transaction as whatever caused it. If that is undone, so is the email. A moment later the worker's mailer sends it and deletes the row.
+
+- **New emails** always go through `queue_email`, before the commit. Emails with a code go through `queue_code`: a newer code replaces the older email, and an expired one is dropped.
+- **Codes go first**, so a thousand monthly summaries can't hold up a sign-in.
+- **If it fails**, it's tried again after 10 seconds, then 1, 5 and 15 minutes, and 1, 3, 6 and 12 hours.
+- **An email can arrive twice** if the worker dies between sending it and deleting the row. With Resend it can't, because each email has its own `Idempotency-Key`.
+- **The table holds codes in plain text**, but only until they're sent, and never longer than `OTP_TTL_MINUTES`.
+
+| Log | What to do |
+|---|---|
+| `Email not sent`, again and again | Is the email server up? |
+| `Email given up` | Look at `last_error` in `queued_emails`. The text is wiped. Delete the row when you're done |
+| `Codes not sent in time` | People couldn't sign up or reset a password. Check the email server |
+
+**Without a running worker no email goes out.** If the host has no background workers, set `SEND_EMAILS_IN_API=true`. The API then runs the same mailer. Both at once is safe.
+
 ### Worker
 
-`docker compose up` also starts `worker`, which runs its jobs every 10 seconds. To run them once and stop:
+`docker compose up` also starts `worker`, which runs its jobs every 10 seconds and looks for emails every second. To run them once and stop:
 
 ```bash
 docker compose exec api python -m app.worker --once

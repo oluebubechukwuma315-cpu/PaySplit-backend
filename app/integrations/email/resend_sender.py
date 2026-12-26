@@ -13,9 +13,14 @@ class ResendEmailSender:
         self.api_key, self.sender = api_key, sender
 
     def send(self, message: EmailMessage) -> None:
+        headers = {"Authorization": f"Bearer {self.api_key}"}
+        if message.key:
+            # Resend sends it once, however often we ask within 24 hours.
+            headers["Idempotency-Key"] = message.key
+
         response = httpx.post(
             "https://api.resend.com/emails",
-            headers={"Authorization": f"Bearer {self.api_key}"},
+            headers=headers,
             json={
                 "from": self.sender,
                 "to": [message.to],

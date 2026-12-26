@@ -1,7 +1,7 @@
 """Tell users what happened: in the app, and by email.
 
-notify() saves the message together with the event itself. The email
-goes out after the commit, so nobody hears about money that didn't move.
+notify() saves the message and queues the email together with the event
+itself, so nobody hears about money that didn't move.
 """
 
 import html
@@ -29,6 +29,7 @@ from app.schemas.notification import (
     NotificationOut,
     NotificationPage,
 )
+from app.services.email_queue import queue_email
 
 Channel = Literal["in_app", "email"]
 CHANNELS: tuple[Channel, ...] = get_args(Channel)
@@ -113,12 +114,16 @@ def notify(
     body: str,
     link: Link | None = None,
     details: list[str] | None = None,
-) -> EmailMessage | None:
-    """Save one message. The caller commits, then sends the email if any.
+    own_email: bool = False,
+) -> None:
+    """Save one message, and queue its email if there is one.
+
+    The caller commits.
 
     event says what happened, for example a transaction id. The same
     event is never announced twice. details are extra lines, only for
     the email. The title is also the subject, so no names in it.
+    own_email means the caller sends a better one, so don't send ours.
 
     This runs together with moving money, so it must never fail:
     - Text is cut to fit. Too long would be a database error.
@@ -143,10 +148,9 @@ def notify(
         .returning(Notification.id)
     )
 
-    if saved is None or "email" not in channels:
-        return None
-
-    return build_email(user.email, title, [body, *(details or [])])
+    if saved is not None and "email" in channels and not own_email:
+        lines = [body, *(details or [])]
+        queue_email(db, build_email(user.email, title, lines))
 
 
 # ---------------------------------------------------------
