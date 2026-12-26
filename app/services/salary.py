@@ -20,6 +20,7 @@ from app.services.ledger import (
     post_journal,
 )
 from app.services.messages import salary_received
+from app.services.pay_in_matching import confirm_pay_in
 from app.services.payday import expected_salary
 from app.services.split_rule import active_rules
 
@@ -221,6 +222,7 @@ def record_salary(db: Session, provider_reference: str) -> Transaction | None:
         ]
 
     post_journal(db, transaction, "post", lines)
+    confirm_pay_in(db, transaction)
 
     record_audit(db, action="salary_received", user_id=owner.user_id)
     email = salary_received(db, user, transaction)

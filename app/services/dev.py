@@ -6,14 +6,31 @@ from app.core.errors import AppError
 from app.integrations.payments import get_payment_provider
 from app.integrations.payments.fake import FakePaymentProvider
 from app.models.salary import CollectionAccount
+from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.salary import DevPayInOut
 from app.services.salary import record_salary
 from app.services.splits import split_if_due
 
 
-def make_fake_pay_in(db: Session, user: User, amount: int) -> DevPayInOut:
+def receive_fake_salary(
+    db: Session,
+    provider: FakePaymentProvider,
+    account: CollectionAccount,
+    amount: int,
+) -> Transaction:
     """Pay the fake provider, then record it the way a webhook would."""
+    payment = provider.receive_payment(
+        account.account_number,
+        account.provider_customer_code,
+        amount,
+    )
+    transaction = record_salary(db, payment.reference)
+    split_if_due(db, transaction)
+    return transaction
+
+
+def make_fake_pay_in(db: Session, user: User, amount: int) -> DevPayInOut:
     provider = get_payment_provider()
 
     if settings.app_env != "local" or not isinstance(
@@ -35,13 +52,7 @@ def make_fake_pay_in(db: Session, user: User, amount: int) -> DevPayInOut:
             "Create a collection account first.",
         )
 
-    payment = provider.receive_payment(
-        account.account_number,
-        account.provider_customer_code,
-        amount,
-    )
-    transaction = record_salary(db, payment.reference)
-    split_if_due(db, transaction)
+    transaction = receive_fake_salary(db, provider, account, amount)
 
     return DevPayInOut(
         reference=transaction.reference,

@@ -11,6 +11,7 @@ import threading
 
 import app.models  # noqa: F401  (every table must be known)
 from app.db.session import SessionLocal
+from app.services.pay_in_matching import expire_old_pay_ins
 from app.services.payouts import send_due_transfers
 from app.services.reconciliation import run_daily_check
 from app.services.scheduled_messages import (
@@ -29,6 +30,7 @@ JOBS = [
     run_daily_check,
     remind_before_payday,
     send_monthly_summaries,
+    expire_old_pay_ins,
 ]
 
 

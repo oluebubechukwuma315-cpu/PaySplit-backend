@@ -62,7 +62,8 @@ def create_admin():
             email=email,
             password_hash=hash_password(password),
             role="admin",
-            is_active=False,
+            # Signing in still needs a verified email.
+            is_active=True,
         )
 
         db.add(user)

@@ -17,6 +17,7 @@ from app.schemas.wallet import (
     WalletUpdateRequest,
 )
 from app.services.audit import audit
+from app.services.idempotency import check_idempotency_key, key_reused
 from app.services.ledger import (
     InsufficientFunds,
     get_or_create_account,
@@ -182,19 +183,6 @@ def archive_wallet(
 # MOVE MONEY BACK TO SALARY
 # ---------------------------------------------------------
 
-def check_idempotency_key(key: str | None) -> str:
-    key = (key or "").strip()
-
-    if not 0 < len(key) <= 64:
-        raise AppError(
-            422,
-            "idempotency_key_required",
-            "Send an Idempotency-Key header of 1 to 64 characters.",
-        )
-
-    return key
-
-
 def find_earlier_move(
     db: Session,
     user: User,
@@ -215,11 +203,7 @@ def find_earlier_move(
         or earlier.wallet_id != wallet_id
         or earlier.amount != amount
     ):
-        raise AppError(
-            409,
-            "idempotency_key_reused",
-            "This Idempotency-Key was already used for something else.",
-        )
+        raise key_reused()
 
     return earlier
 
