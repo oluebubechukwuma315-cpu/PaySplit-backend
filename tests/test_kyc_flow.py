@@ -84,17 +84,6 @@ def fake(monkeypatch):
     return provider
 
 
-@pytest.fixture
-def emails(monkeypatch):
-    sent = []
-    monkeypatch.setattr(
-        kyc_service,
-        "safe_send_email",
-        lambda to, subject, html, text="": sent.append(subject),
-    )
-    return sent
-
-
 def get_row(db, user):
     db.expire_all()
     return db.query(KycVerification).filter_by(user_id=user.id).one()
@@ -413,7 +402,7 @@ def test_provider_outage_on_verify_changes_nothing(client, db, fake):
     assert row.attempts == 0
 
 
-def test_approval_email_sent_only_after_commit(db, fake, emails, monkeypatch):
+def test_approval_email_sent_only_after_commit(db, fake, outbox, monkeypatch):
     """Another account is approved with the same BVN between our
     duplicate check and our commit. The user must not be told they
     are verified."""
@@ -451,7 +440,7 @@ def test_approval_email_sent_only_after_commit(db, fake, emails, monkeypatch):
 
     assert result["status"] == "action_required"
     assert result["failure_reason"] == "identity_in_use"
-    assert "Your identity is verified" not in emails
+    assert [mail for mail in outbox if mail["to"] == loser.email] == []
 
 
 # --------------------------------------------------

@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, select, update
 
 import app.services.collection_account as collection_account_service
 import app.services.salary as salary_service
@@ -21,13 +21,19 @@ from app.integrations.payments.fake import (
 from app.models.job_run import JobRun
 from app.models.kyc_verification import KycVerification
 from app.models.notification import Notification, NotificationPreference
+from app.models.queued_email import QueuedEmail
 from app.models.salary import SalaryProfile
 from app.models.split import SplitExecution
 from app.models.split_rule import SplitRule
 from app.models.transaction import Transaction
 from app.models.transfer import Transfer
 from app.models.user import User
-from app.services import auth, notifications, payouts, scheduled_messages
+from app.services import (
+    email_queue,
+    notifications,
+    payouts,
+    scheduled_messages,
+)
 from app.services import kyc as kyc_service
 from app.services import splits as split_service
 from app.services.dashboard import get_dashboard
@@ -136,7 +142,7 @@ def error_code(response):
 
 
 def say(db, user, event=None, type_="split_completed", **changes):
-    email = notify(
+    notify(
         db,
         user,
         type_,
@@ -144,7 +150,6 @@ def say(db, user, event=None, type_="split_completed", **changes):
         **{"title": "Title", "body": "Body", **changes},
     )
     db.commit()
-    return email
 
 
 # --------------------------------------------------
@@ -307,11 +312,13 @@ def test_the_email_server_is_down(db, user, provider, monkeypatch):
     def down(**_):
         raise OSError("no email server")
 
-    monkeypatch.setattr(auth, "send_email", down)
+    monkeypatch.setattr(email_queue, "send_email", down)
     add_rule(db, user, add_wallet(db, user), amount=100_000)
     add_rule(db, user, add_beneficiary(db, user), amount=200_000)
     salary(db, provider, user)
     send_transfers()
+
+    email_queue.send_waiting_emails(TestingSessionLocal)
 
     execution = db.scalar(
         select(SplitExecution).where(SplitExecution.user_id == user.id)
@@ -319,45 +326,34 @@ def test_the_email_server_is_down(db, user, provider, monkeypatch):
     db.refresh(execution)
     assert execution.status == "successful"
     assert get_user_balances(db, user).salary == 700_000
+    # They're still there, for the next try.
+    waiting = db.scalars(
+        select(QueuedEmail.subject).where(QueuedEmail.to_address == user.email)
+    )
+    assert sorted(waiting) == ["Your salary arrived", "Your transfer arrived"]
 
 
-def test_emails_are_sent_after_the_commit(db, user, provider, monkeypatch):
-    """Another connection already sees the money when the email goes out."""
-    seen = []
+def test_no_email_about_something_that_was_undone(db, user, outbox):
+    notify(db, user, "salary_received", uuid4(), title="T", body="B")
+    db.flush()
+    assert subjects(outbox, user) == []
 
-    def look(**email):
-        with TestingSessionLocal() as other:
-            seen.append(
-                (
-                    email["subject"],
-                    other.scalar(
-                        select(func.count(Notification.id)).where(
-                            Notification.user_id == user.id
-                        )
-                    ),
-                )
-            )
-
-    monkeypatch.setattr(auth, "send_email", look)
-    add_rule(db, user, add_beneficiary(db, user), amount=200_000)
-    salary(db, provider, user)
-    send_transfers()
-
-    # The transfer also finished the split, so three rows by then.
-    assert seen == [("Your salary arrived", 1), ("Your transfer arrived", 3)]
+    db.rollback()
+    assert subjects(outbox, user) == []
 
 
-def test_a_repeated_event_keeps_the_money_movement(db, user):
+def test_a_repeated_event_keeps_the_money_movement(db, user, outbox):
     """The key exists already. Whatever we were saving must still be saved."""
-    assert say(db, user, "same", type_="salary_received") is not None
+    say(db, user, "same", type_="salary_received")
 
     wallet = add_wallet(db, user)
     wallet.name = "Changed in the same transaction"
-    assert say(db, user, "same", type_="salary_received") is None
+    say(db, user, "same", type_="salary_received")
 
     db.refresh(wallet)
     assert wallet.name == "Changed in the same transaction"
     assert len(saved(db, user)) == 1
+    assert len(subjects(outbox, user)) == 1
 
 
 def test_very_long_names_still_split(db, user, provider):
@@ -371,14 +367,14 @@ def test_very_long_names_still_split(db, user, provider):
     assert split.body.endswith("…")
 
 
-def test_the_same_event_at_the_same_moment(db, user):
+def test_the_same_event_at_the_same_moment(db, user, outbox):
     event = uuid4()
 
     def tell(session):
         return say(session, user, event, type_="salary_received")
 
-    emails = at_the_same_moment(tell, tell, tell)
-    assert sum(email is not None for email in emails) == 1
+    at_the_same_moment(tell, tell, tell)
+    assert len(subjects(outbox, user)) == 1
     assert len(saved(db, user)) == 1
 
 
@@ -581,10 +577,11 @@ def test_my_choice_is_only_mine(db, user, provider, outbox):
     assert subjects(outbox, user) == ["Your salary arrived"]
 
 
-def test_required_messages_ignore_saved_rows(db, user):
+def test_required_messages_ignore_saved_rows(db, user, outbox):
     """A type may become required later, after someone turned it off."""
     turn_off(db, user, "transfer_failed", "email", "in_app")
-    assert say(db, user, type_="transfer_failed") is not None
+    say(db, user, type_="transfer_failed")
+    assert len(subjects(outbox, user)) == 1
     assert saved(db, user)[0].in_app
 
 

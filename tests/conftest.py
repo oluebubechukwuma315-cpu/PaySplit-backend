@@ -1,15 +1,17 @@
 
+from collections.abc import Sequence
 from itertools import count
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, delete
 from sqlalchemy.orm import sessionmaker
 
 from app.core.config import settings
 from app.db.session import Base, get_db
 from app.main import app
-from app.services import auth
+from app.models.queued_email import QueuedEmail
+from app.services import email_queue
 
 TEST_DATABASE_URL = settings.test_database_url
 
@@ -60,14 +62,36 @@ def db():
         session.close()
 
 
+class Outbox(Sequence):
+    """Every email since it was made, in order. Nothing is really sent.
+
+    Looking at it does the mailer's work first, so only emails that were
+    queued and committed show up.
+    """
+
+    def __init__(self, monkeypatch):
+        self.sent = []
+        monkeypatch.setattr(
+            email_queue, "send_email", lambda **email: self.sent.append(email)
+        )
+        with TestingSessionLocal() as session:
+            session.execute(delete(QueuedEmail))
+            session.commit()
+
+    def look(self):
+        email_queue.send_waiting_emails(TestingSessionLocal)
+        return self.sent
+
+    def __getitem__(self, index):
+        return self.look()[index]
+
+    def __len__(self):
+        return len(self.look())
+
+
 @pytest.fixture(autouse=True)
 def outbox(monkeypatch):
-    """Every email of this test. Nothing is really sent."""
-    sent = []
-    monkeypatch.setattr(
-        auth, "send_email", lambda **email: sent.append(email)
-    )
-    return sent
+    return Outbox(monkeypatch)
 
 
 @pytest.fixture

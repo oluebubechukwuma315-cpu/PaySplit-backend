@@ -165,27 +165,12 @@ def test_admin_cannot_review_decided_kyc_again(client, db):
 
 
 def test_admin_approval_records_audit_and_sends_email(
-    client, db, monkeypatch
+    client, db, outbox
 ):
     admin, password = create_user(db, "admin")
     customer, _ = create_user(db, "user")
 
     create_pending_review(db, customer)
-
-    sent_emails = []
-
-    def fake_send_email(to, subject, html_body, text_body):
-        sent_emails.append({
-            "to": to,
-            "subject": subject,
-            "html": html_body,
-            "text": text_body,
-        })
-
-    monkeypatch.setattr(
-        "app.services.kyc.safe_send_email",
-        fake_send_email,
-    )
 
     headers = login(client, admin.email, password)
 
@@ -206,34 +191,19 @@ def test_admin_approval_records_audit_and_sends_email(
     assert "admin_kyc_review" in admin_actions
 
     # Email
-    assert len(sent_emails) == 1
+    assert len(outbox) == 1
 
-    assert sent_emails[0]["to"] == customer.email
-    assert sent_emails[0]["subject"] == "Your identity is verified"
+    assert outbox[0]["to"] == customer.email
+    assert outbox[0]["subject"] == "Your identity is verified"
 
 
 def test_admin_rejection_records_audit_and_sends_email(
-    client, db, monkeypatch
+    client, db, outbox
 ):
     admin, password = create_user(db, "admin")
     customer, _ = create_user(db, "user")
 
     create_pending_review(db, customer)
-
-    sent_emails = []
-
-    def fake_send_email(to, subject, html_body, text_body):
-        sent_emails.append({
-            "to": to,
-            "subject": subject,
-            "html": html_body,
-            "text": text_body,
-        })
-
-    monkeypatch.setattr(
-        "app.services.kyc.safe_send_email",
-        fake_send_email,
-    )
 
     headers = login(client, admin.email, password)
 
@@ -254,7 +224,7 @@ def test_admin_rejection_records_audit_and_sends_email(
     assert "admin_kyc_review" in admin_actions
 
     # Email
-    assert len(sent_emails) == 1
+    assert len(outbox) == 1
 
-    assert sent_emails[0]["to"] == customer.email
-    assert sent_emails[0]["subject"] == "We couldn't verify your identity"
+    assert outbox[0]["to"] == customer.email
+    assert outbox[0]["subject"] == "We couldn't verify your identity"

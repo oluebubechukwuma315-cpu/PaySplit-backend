@@ -16,6 +16,7 @@ from app.models.audit_event import AuditEvent
 from app.models.kyc_verification import KycVerification
 from app.models.user import User
 from app.services.kyc import start_kyc_session
+from tests.conftest import Outbox
 
 # --------------------------------------------------
 # TEST HELPERS
@@ -91,23 +92,7 @@ def get_actions(db, user_id):
 
 
 def install_email_spy(monkeypatch):
-    sent_emails = []
-
-    def fake_send_email(to, subject, html_body, text_body):
-        sent_emails.append({
-            "to": to,
-            "subject": subject,
-            "html": html_body,
-            "text": text_body,
-        })
-
-    monkeypatch.setattr(
-        kyc_service,
-        "safe_send_email",
-        fake_send_email,
-    )
-
-    return sent_emails
+    return Outbox(monkeypatch)
 
 
 def install_fake_provider(monkeypatch):
@@ -282,7 +267,7 @@ def test_pending_review_records_audit_without_decision_email(
 
     assert "kyc_pending_review" in get_actions(db, user.id)
 
-    assert sent_emails == []
+    assert len(sent_emails) == 0
     assert fake.calls == 1
 
 def create_ng_user(db):
