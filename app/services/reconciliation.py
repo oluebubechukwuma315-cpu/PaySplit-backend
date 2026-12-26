@@ -3,16 +3,13 @@
 import logging
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import select
-from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session, sessionmaker
 
-from app.core.clock import lagos_midnight, lagos_today
 from app.core.config import settings
 from app.integrations.payments import get_payment_provider
 from app.integrations.payments.base import PaymentRejected
-from app.models.job_run import JobRun
 from app.services.auth import record_audit
+from app.services.job_runs import finish_run, start_run, tomorrow_at
 from app.services.ledger import get_balance, get_or_create_account
 from app.services.salary import find_salary, record_salary
 from app.services.splits import split_if_due
@@ -21,46 +18,11 @@ logger = logging.getLogger(__name__)
 
 JOB_NAME = "daily_check"
 
-# If a run breaks, the next one starts after this.
-TRY_AGAIN_AFTER = timedelta(minutes=10)
+# One in the morning in Lagos, when little money is moving.
+RUN_AT_HOUR = 1
 
 # Look back a bit further than the last run, so nothing falls between.
 OVERLAP = timedelta(days=1)
-
-
-def start_run(db: Session) -> datetime | None:
-    """Claim today's run. Returns the moment to look back to.
-
-    None means it isn't time yet, or another worker has it.
-    """
-    now = datetime.now(UTC)
-    db.execute(
-        insert(JobRun)
-        .values(name=JOB_NAME, next_run_at=now)
-        .on_conflict_do_nothing()
-    )
-    run = db.scalar(
-        select(JobRun)
-        .where(JobRun.name == JOB_NAME, JobRun.next_run_at <= now)
-        .with_for_update(skip_locked=True)
-    )
-    since = None
-    if run is not None:
-        run.next_run_at = now + TRY_AGAIN_AFTER
-        since = (run.last_success_at or now) - OVERLAP
-
-    db.commit()
-    return since
-
-
-def finish_run(db: Session, started_at: datetime) -> None:
-    run = db.get(JobRun, JOB_NAME, populate_existing=True)
-    run.last_success_at = started_at
-    # One in the morning in Lagos, when little money is moving.
-    run.next_run_at = lagos_midnight(
-        lagos_today() + timedelta(days=1)
-    ) + timedelta(hours=1)
-    db.commit()
 
 
 def find_missing_salaries(new_session: sessionmaker, since: datetime) -> None:
@@ -114,13 +76,14 @@ def run_daily_check(new_session: sessionmaker) -> None:
 
     started_at = datetime.now(UTC)
     with new_session() as db:
-        since = start_run(db)
+        run = start_run(db, JOB_NAME)
 
-    if since is None:
+    if run is None:
         return
 
+    since = (run.last_success_at or started_at) - OVERLAP
     find_missing_salaries(new_session, since)
 
     with new_session() as db:
         compare_balance(db)
-        finish_run(db, started_at)
+        finish_run(db, JOB_NAME, started_at, tomorrow_at(RUN_AT_HOUR))

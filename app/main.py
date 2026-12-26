@@ -11,6 +11,7 @@ from app.api.routes import (
     dashboard,
     health,
     kyc,
+    notifications,
     profile,
     salary,
     split_rules,
@@ -57,6 +58,7 @@ app.include_router(splits.router, prefix="/api/v1")
 app.include_router(dashboard.router, prefix="/api/v1")
 app.include_router(transactions.router, prefix="/api/v1")
 app.include_router(statements.router, prefix="/api/v1")
+app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(webhooks.router, prefix="/api/v1")
 
 # Development-only routes are not registered outside local.

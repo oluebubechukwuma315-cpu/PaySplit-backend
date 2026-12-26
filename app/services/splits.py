@@ -41,6 +41,7 @@ from app.services.ledger import (
     new_reference,
     post_journal,
 )
+from app.services.messages import split_finished
 from app.services.split_plan import Limits, Planned, plan_split
 from app.services.split_rule import active_rules, percentage_text
 
@@ -324,6 +325,7 @@ def run_split(
     execution.status = execution_status([a.status for a in allocations])
     if execution.status != "pending":
         execution.completed_at = datetime.now(UTC)
+        split_finished(db, user, execution, allocations)
 
     payin.auto_split_due = False
     audit(db, "split_executed", user, client or ClientInfo())

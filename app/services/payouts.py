@@ -27,7 +27,14 @@ from app.models.transaction import Transaction
 from app.models.transfer import Transfer
 from app.models.user import User
 from app.services.audit import audit
+from app.services.auth import send_if_due
 from app.services.ledger import get_or_create_account, post_journal
+from app.services.messages import (
+    split_finished,
+    transfer_delayed,
+    transfer_not_paid,
+    transfer_paid,
+)
 from app.services.splits import execution_status
 
 logger = logging.getLogger(__name__)
@@ -122,6 +129,8 @@ def update_split(
     execution.status = execution_status([a.status for a in allocations])
     if execution.status != "pending" and execution.completed_at is None:
         execution.completed_at = datetime.now(UTC)
+        user = db.get(User, execution.user_id)
+        split_finished(db, user, execution, allocations)
 
 
 def finish(
@@ -170,7 +179,15 @@ def finish(
 
     action = "succeeded" if status == "success" else status
     audit_transfer(db, transaction, f"transfer_{action}")
+
+    user = db.get(User, transaction.user_id)
+    if status == "success":
+        email = transfer_paid(db, user, transaction, transfer)
+    else:
+        email = transfer_not_paid(db, user, transaction)
+
     db.commit()
+    send_if_due(email)
 
 
 def audit_transfer(db: Session, transaction: Transaction, action: str) -> None:
@@ -498,6 +515,7 @@ def retry_later(db: Session, reference: str, error: Exception) -> None:
     transfer.last_error = str(error)[:200]
     transfer.next_attempt_at = datetime.now(UTC) + wait
     transaction.status = "retrying"
+    transfer_delayed(db, db.get(User, transaction.user_id), transaction)
     db.commit()
 
     logger.error(

@@ -149,6 +149,9 @@ class UserOut(BaseModel):
     email: EmailStr
     role: str
     email_verified_at: datetime | None
+    # Null: never changed since signing up.
+    password_changed_at: datetime | None
+    created_at: datetime
 
 
 class TokenResponse(BaseModel):

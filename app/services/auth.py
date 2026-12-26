@@ -21,11 +21,13 @@ from app.core.security import (
     verify_password,
 )
 from app.integrations.email import send_email
+from app.integrations.email.base import EmailMessage
 from app.models.audit_event import AuditEvent
 from app.models.auth_session import AuthSession
 from app.models.one_time_code import OneTimeCode
 from app.models.user import User
 from app.schemas.auth import UserOut
+from app.services.messages import password_changed
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +42,12 @@ def safe_send_email(to, subject, html, text=""):
         send_email(to=to, subject=subject, html=html, text=text)
     except Exception:
         logger.exception("Could not send email to %s", to)
+
+
+def send_if_due(email: EmailMessage | None) -> None:
+    """Send what notify() returned. Only after the commit."""
+    if email is not None:
+        safe_send_email(email.to, email.subject, email.html, email.text)
 
 
 def record_audit(
@@ -604,6 +612,7 @@ def reset_password(
         )
 
     user.password_hash = hash_password(new_password)
+    user.password_changed_at = utc_now()
     user.failed_login_attempts = 0
     user.locked_until = None
 
@@ -629,6 +638,7 @@ def reset_password(
         ip,
         user_agent,
     )
+    password_changed(db, user)
     db.commit()
 
     safe_send_email(
@@ -670,6 +680,7 @@ def change_password(
         )
 
     user.password_hash = hash_password(new_password)
+    user.password_changed_at = utc_now()
 
     current_session_id = uuid.UUID(str(current_session_id))
 
@@ -693,6 +704,7 @@ def change_password(
         ip,
         user_agent,
     )
+    password_changed(db, user)
     db.commit()
 
     safe_send_email(
