@@ -10,6 +10,8 @@ from app.integrations.email import send_email
 from app.integrations.kyc import get_kyc_provider
 from app.integrations.kyc.fake import FakeKycProvider
 from app.models.kyc_verification import KycVerification
+from app.schemas.salary import DevPayInOut, DevPayInRequest
+from app.services.dev import make_fake_pay_in
 
 router = APIRouter(prefix="/dev", tags=["dev"])
 
@@ -72,3 +74,13 @@ def set_fake_kyc_result(
         "message": "Fake KYC result configured.",
         "outcome": body.outcome,
     }
+
+
+@router.post("/pay-in", response_model=DevPayInOut)
+def fake_pay_in(
+    body: DevPayInRequest,
+    current: CurrentUser,
+    db: DbSession,
+):
+    """Local only: pretend an employer paid your salary."""
+    return make_fake_pay_in(db, current.user, body.amount)

@@ -20,6 +20,9 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - KYC audit events and email notifications
 - Fake KYC provider for automated testing
 - Double-entry ledger that records every movement of money
+- A bank account number per verified user for receiving salary
+- Signed Paystack webhook that records each salary once
+- Fake payment provider for offline work and testing
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack
@@ -46,7 +49,8 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 | SMTP | Email delivery | Implemented |
 | Resend | Email delivery | Available integration |
 | Mailpit | Local email testing | Configured |
-| Paystack | Virtual accounts and transfers | Planned |
+| Paystack | Salary accounts and pay-ins | Built from Paystack's published API spec and tested with canned answers. Not yet run against its sandbox |
+| Paystack | Transfers | Planned |
 
 ## Prerequisites
 
@@ -85,6 +89,7 @@ The default `.env.example` uses:
 
 - `APP_ENV=local`
 - `KYC_PROVIDER=fake`
+- `PAYMENT_PROVIDER=fake`
 - PostgreSQL through the Docker `db` service
 - SMTP through Mailpit
 
@@ -252,6 +257,42 @@ Balances are never stored. Each account's balance is the sum of its ledger entri
 - Code that locks accounts must lock the salary account before a wallet.
 - `check_ledger` returns a list of problems. An empty list means the ledger is healthy.
 
+## Salary Account
+
+1. A verified user calls `POST /collection-account` and gets a bank account number for their employer to pay.
+2. When salary arrives, Paystack calls `POST /webhooks/paystack`.
+3. The backend checks the signature, then asks Paystack about the payment. Only Paystack's own answer is trusted, never the webhook's amount.
+4. `record_salary` in `app/services/salary.py` writes the transaction and its ledger entries. It is the only way salary enters the ledger, and calling it again changes nothing.
+
+The user's payday is only used to show the next expected date. It never moves money. PaySplit pays Paystack's fee, so the user is credited the full amount.
+
+| Account status | Meaning |
+|---|---|
+| `not_created` | The user hasn't asked for an account |
+| `pending` | Paystack didn't answer. Call the endpoint again |
+| `active` | Ready to receive salary |
+| `failed` | Paystack refused. It can be tried again |
+
+### Try It Without Paystack
+
+With `APP_ENV=local` and `PAYMENT_PROVIDER=fake`, `POST /dev/pay-in` with `{"amount": 85000000}` pretends an employer paid the signed-in user. The fake provider forgets everything when the API restarts.
+
+### Paystack Test Mode
+
+```env
+PAYMENT_PROVIDER=paystack
+PAYSTACK_SECRET_KEY=
+PAYSTACK_ACCOUNT_BANK=test-bank
+```
+
+Use a key that starts with `sk_test_`. The app won't start with a live key while `APP_ENV=local`. Start the tunnel as described above and set the webhook URL in the Paystack dashboard to:
+
+```text
+https://YOUR-TUNNEL-ADDRESS/api/v1/webhooks/paystack
+```
+
+`PAYSTACK_WEBHOOK_SECRET` is only for Paystack's newer `Paystack-Signature` header. Leave it empty to use the older one, which is signed with the secret key.
+
 ## API Endpoints
 
 Base URL: `/api/v1`
@@ -293,6 +334,17 @@ Base URL: `/api/v1`
 |---|---|---|
 | GET | `/balances` | Get salary, wallet and in-transit totals in kobo |
 
+### Salary
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/collection-account` | Create the user's salary account. Needs approved KYC. Safe to repeat |
+| GET | `/collection-account` | Get the salary account |
+| PUT | `/salary-profile` | Save employer, monthly salary and payday |
+| GET | `/salary-profile` | Get them with the next expected date |
+| POST | `/webhooks/paystack` | Receive Paystack webhook |
+| POST | `/dev/pay-in` | Local only: pretend salary arrived |
+
 ### Administration
 
 | Method | Endpoint | Description |
@@ -300,7 +352,7 @@ Base URL: `/api/v1`
 | GET | `/admin/dashboard` | Admin dashboard |
 | POST | `/admin/kyc/{user_id}/review` | Approve or reject pending KYC |
 
-Authenticated endpoints require a valid access token, except the Dojah webhook, which uses signature validation.
+Authenticated endpoints require a valid access token, except the Dojah and Paystack webhooks, which use signature validation.
 
 ## Running Tests
 
@@ -347,7 +399,8 @@ PaySplit-backend/
 │   ├── db/
 │   ├── integrations/
 │   │   ├── email/
-│   │   └── kyc/
+│   │   ├── kyc/
+│   │   └── payments/
 │   ├── models/
 │   ├── schemas/
 │   └── services/
@@ -377,7 +430,7 @@ PaySplit-backend/
 
 - Nigerian KYC verification through Dojah is implemented.
 - The fake KYC provider supports offline development and automated testing.
-- Paystack integration is not yet documented as a completed feature.
-- The ledger and `GET /balances` exist, but nothing posts to the ledger yet. Wallet, transfer, payment, beneficiary and split execution endpoints are not yet part of the current API.
+- Every payment into a salary account counts as salary.
+- Paystack transfers aren't built. Wallet, transfer, beneficiary and split execution endpoints are not yet part of the current API.
 - The `VerifiedUser` dependency is available for protecting future money-moving endpoints.
 - Tier 1 transfer limits are configurable in kobo. Their final business values must be confirmed before enforcement.
