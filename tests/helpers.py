@@ -1,4 +1,4 @@
-"""Shared by the salary tests: verified users, logins and signed webhooks."""
+"""Shared by the money tests: verified users, logins and signed webhooks."""
 
 import hashlib
 import hmac

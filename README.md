@@ -23,6 +23,8 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - A bank account number per verified user for receiving salary
 - Signed Paystack webhook that records each salary once
 - Fake payment provider for offline work and testing
+- Wallets, and moving their money back to salary
+- Beneficiaries, with the account name checked at the bank
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack
@@ -50,6 +52,8 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 | Resend | Email delivery | Available integration |
 | Mailpit | Local email testing | Configured |
 | Paystack | Salary accounts and pay-ins | Built from Paystack's published API spec and tested with canned answers. Not yet run against its sandbox |
+| Paystack | Bank list | Works against the real, public endpoint |
+| Paystack | Bank account name lookup | Built from the published API spec. Not yet run against its sandbox |
 | Paystack | Transfers | Planned |
 
 ## Prerequisites
@@ -293,6 +297,17 @@ https://YOUR-TUNNEL-ADDRESS/api/v1/webhooks/paystack
 
 `PAYSTACK_WEBHOOK_SECRET` is only for Paystack's newer `Paystack-Signature` header. Leave it empty to use the older one, which is signed with the secret key.
 
+## Wallets and Beneficiaries
+
+A **wallet** is a pot inside PaySplit with its own balance. A **beneficiary** is someone else's bank account. Creating either moves no money, so it doesn't need KYC. Moving money from a wallet back to salary does.
+
+- **Moving money** needs an `Idempotency-Key` header, such as a random UUID. Sending the same key again returns the first result and moves nothing more.
+- **Deleting** only archives, because old transactions still point at the wallet or beneficiary. A wallet with money in it can't be deleted, nor can a beneficiary with a transfer on its way.
+- **Account names** always come from the bank, never from the app.
+- **Lookups** are limited to 30 an hour for each user. Saving a beneficiary counts as one.
+- **Changing a beneficiary's bank or number** checks the account again and clears `provider_recipient_code`. Otherwise money would still go to the old account.
+- **Account numbers** are masked in lists and never logged.
+
 ## API Endpoints
 
 Base URL: `/api/v1`
@@ -344,6 +359,29 @@ Base URL: `/api/v1`
 | GET | `/salary-profile` | Get them with the next expected date |
 | POST | `/webhooks/paystack` | Receive Paystack webhook |
 | POST | `/dev/pay-in` | Local only: pretend salary arrived |
+
+### Wallets
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/wallets` | Create a wallet |
+| GET | `/wallets` | List wallets with their balances |
+| GET | `/wallets/{id}` | Get one with its totals |
+| PATCH | `/wallets/{id}` | Edit it |
+| DELETE | `/wallets/{id}` | Archive an empty wallet |
+| POST | `/wallets/{id}/move` | Move money back to salary. Needs approved KYC |
+
+### Beneficiaries
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/banks` | List banks we can pay |
+| POST | `/beneficiaries/lookup` | Get the name on a bank account |
+| POST | `/beneficiaries` | Save a beneficiary |
+| GET | `/beneficiaries` | List them, 20 a page, with `?q=` and `?page=` |
+| GET | `/beneficiaries/{id}` | Get one with the full account number |
+| PATCH | `/beneficiaries/{id}` | Edit it |
+| DELETE | `/beneficiaries/{id}` | Archive it |
 
 ### Administration
 
@@ -431,6 +469,6 @@ PaySplit-backend/
 - Nigerian KYC verification through Dojah is implemented.
 - The fake KYC provider supports offline development and automated testing.
 - Every payment into a salary account counts as salary.
-- Paystack transfers aren't built. Wallet, transfer, beneficiary and split execution endpoints are not yet part of the current API.
+- Paystack transfers aren't built. Split rules, splits and transfers are not yet part of the current API, so nothing puts money into a wallet yet.
 - The `VerifiedUser` dependency is available for protecting future money-moving endpoints.
 - Tier 1 transfer limits are configurable in kobo. Their final business values must be confirmed before enforcement.

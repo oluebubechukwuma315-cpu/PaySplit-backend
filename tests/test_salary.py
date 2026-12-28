@@ -22,7 +22,7 @@ from app.services.ledger import check_ledger, get_user_balances
 from app.services.payday import expected_salary, payday_in
 from app.services.salary import record_salary
 from tests.conftest import TestingSessionLocal
-from tests.salary_helpers import (
+from tests.helpers import (
     API_KEY,
     WEBHOOK_SECRET,
     WEBHOOK_URL,

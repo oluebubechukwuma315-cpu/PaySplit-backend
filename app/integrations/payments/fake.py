@@ -2,12 +2,22 @@ import secrets
 from datetime import UTC, datetime
 
 from app.integrations.payments.base import (
+    Bank,
     PaymentProviderError,
     PaymentRejected,
     ProviderAccount,
     ProviderCustomer,
     ProviderPayment,
 )
+
+BANKS = [
+    Bank(code="058", name="Guaranty Trust Bank"),
+    Bank(code="999992", name="OPay Digital Services Limited (OPay)"),
+    Bank(code="057", name="Zenith Bank"),
+]
+
+# Any other 10-digit number belongs to someone.
+UNKNOWN_ACCOUNT = "0000000000"
 
 
 class FakePaymentProvider:
@@ -86,6 +96,25 @@ class FakePaymentProvider:
     def get_payment(self, reference: str) -> ProviderPayment | None:
         self._start("get_payment")
         return self.payments.get(reference)
+
+    def list_banks(self) -> list[Bank]:
+        self._start("list_banks")
+        return BANKS
+
+    def resolve_account(
+        self,
+        account_number: str,
+        bank_code: str,
+    ) -> str | None:
+        self._start("resolve_account")
+
+        if self.rejects:
+            raise PaymentRejected("Lookup refused")
+
+        if account_number == UNKNOWN_ACCOUNT:
+            return None
+
+        return f"TEST PERSON {account_number[-4:]}"
 
     def receive_payment(
         self,
