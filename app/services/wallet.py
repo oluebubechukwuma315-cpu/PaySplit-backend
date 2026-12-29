@@ -24,6 +24,11 @@ from app.services.ledger import (
     new_reference,
     post_journal,
 )
+from app.services.split_rule import (
+    build_brief,
+    find_rule_of,
+    refuse_if_ruled,
+)
 
 # ---------------------------------------------------------
 # HELPERS
@@ -83,11 +88,13 @@ def build_wallet_detail(db: Session, wallet: Wallet) -> WalletDetailOut:
         ).all()
     )
     balance = get_wallet_balances(db, wallet.user_id).get(wallet.id, 0)
+    rule = find_rule_of(db, wallet)
 
     return WalletDetailOut(
         **build_wallet(wallet, balance).model_dump(),
         total_allocated=int(totals.get("wallet_allocation", 0)),
         total_moved_back=int(totals.get("wallet_to_salary", 0)),
+        rule=build_brief(rule) if rule else None,
     )
 
 
@@ -156,6 +163,8 @@ def archive_wallet(
     # Money can't arrive while we check: every transaction for this
     # wallet has to wait for the lock on its row.
     wallet = find_wallet(db, user, wallet_id, lock=True)
+
+    refuse_if_ruled(db, wallet)
 
     if get_wallet_balances(db, user.id).get(wallet.id, 0) != 0:
         raise AppError(

@@ -10,10 +10,11 @@ from app.schemas.beneficiary import (
     BankOut,
     BeneficiaryCreateRequest,
     BeneficiaryDetailOut,
-    BeneficiaryPageOut,
+    BeneficiaryOut,
     BeneficiaryUpdateRequest,
 )
-from app.schemas.common import CleanText
+from app.schemas.common import CleanText, Page
+from app.schemas.split_rule import RuleStatus
 from app.services import beneficiary as beneficiary_service
 
 router = APIRouter(tags=["beneficiaries"])
@@ -53,14 +54,17 @@ def create_beneficiary(
     )
 
 
-@router.get("/beneficiaries", response_model=BeneficiaryPageOut)
+@router.get("/beneficiaries", response_model=Page[BeneficiaryOut])
 def list_beneficiaries(
     current: CurrentUser,
     db: DbSession,
     q: Annotated[CleanText, Query(max_length=100)] = "",
+    rule_status: RuleStatus | None = None,
     page: Annotated[int, Query(ge=1, le=100_000)] = 1,
 ):
-    return beneficiary_service.list_beneficiaries(db, current.user, q, page)
+    return beneficiary_service.list_beneficiaries(
+        db, current.user, q, rule_status, page
+    )
 
 
 @router.get(
@@ -72,7 +76,7 @@ def get_beneficiary(
     current: CurrentUser,
     db: DbSession,
 ):
-    return beneficiary_service.find_beneficiary(
+    return beneficiary_service.get_beneficiary(
         db, current.user, beneficiary_id
     )
 

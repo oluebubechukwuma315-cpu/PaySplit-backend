@@ -187,6 +187,8 @@ def test_create(client, db, user, headers):
         "account_number": NUMBER,
         "account_number_masked": "******4857",
         "narration": "Monthly allowance",
+        "next_split_date": None,
+        "rule": None,
     }
     assert db.scalar(
         select(func.count()).select_from(AuditEvent).where(

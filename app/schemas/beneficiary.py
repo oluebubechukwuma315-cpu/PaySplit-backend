@@ -1,10 +1,11 @@
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from app.schemas.common import CleanText, PatchRequest, empty_is_none
+from app.schemas.split_rule import SplitRuleBriefOut
 
 BeneficiaryCategory = Literal[
     "family",
@@ -60,8 +61,6 @@ class BeneficiaryUpdateRequest(PatchRequest):
 class BeneficiaryOut(BaseModel):
     """For lists. The full account number is only in the detail."""
 
-    model_config = ConfigDict(from_attributes=True)
-
     id: UUID
     name: str
     category: str
@@ -70,15 +69,11 @@ class BeneficiaryOut(BaseModel):
     account_name: str
     account_number_masked: str
     narration: str | None
+    # When salary is expected, if there's an active rule.
+    next_split_date: date | None
     created_at: datetime
 
 
 class BeneficiaryDetailOut(BeneficiaryOut):
     account_number: str
-
-
-class BeneficiaryPageOut(BaseModel):
-    items: list[BeneficiaryOut]
-    page: int
-    page_size: int
-    total: int
+    rule: SplitRuleBriefOut | None

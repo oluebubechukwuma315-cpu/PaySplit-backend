@@ -5,6 +5,7 @@ from uuid import UUID
 from pydantic import AfterValidator, BaseModel, Field
 
 from app.schemas.common import CleanText, PatchRequest, empty_is_none
+from app.schemas.split_rule import SplitRuleBriefOut
 
 WalletCategory = Literal[
     "savings",
@@ -65,3 +66,4 @@ class WalletOut(BaseModel):
 class WalletDetailOut(WalletOut):
     total_allocated: int
     total_moved_back: int
+    rule: SplitRuleBriefOut | None

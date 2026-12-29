@@ -25,6 +25,7 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - Fake payment provider for offline work and testing
 - Wallets, and moving their money back to salary
 - Beneficiaries, with the account name checked at the bank
+- Split rules that say where salary should go
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack
@@ -308,6 +309,23 @@ A **wallet** is a pot inside PaySplit with its own balance. A **beneficiary** is
 - **Changing a beneficiary's bank or number** checks the account again and clears `provider_recipient_code`. Otherwise money would still go to the old account.
 - **Account numbers** are masked in lists and never logged.
 
+## Split Rules
+
+A rule sends one amount, fixed or a percentage of the salary, to one wallet or beneficiary. Rules are only stored for now. Nothing carries them out yet.
+
+| Status | Meaning |
+|---|---|
+| `draft` | Written, not turned on. Needs no KYC |
+| `active` | Will run on the next salary. Turning it on needs approved KYC |
+| `paused` | Turned off for now |
+
+- Each wallet or beneficiary can have only one rule. It can't be deleted until its rule is.
+- Active percentages can't add up to more than 100%. The user's row is locked while this is checked, so two rules can't slip through together.
+- Fixed amounts aren't limited, because the next salary isn't known. The summary warns with `exceeds_salary`.
+- Percentages are stored as whole hundredths of a percent, so 12.5% is 1250. The API sends them as text, such as `"12.5"`.
+- To change how much a rule sends, `PATCH` needs `method` together with its `amount` or `percentage`.
+- Rules run by priority, 1 first. With equal priority, the older one runs first.
+
 ## API Endpoints
 
 Base URL: `/api/v1`
@@ -378,10 +396,24 @@ Base URL: `/api/v1`
 | GET | `/banks` | List banks we can pay |
 | POST | `/beneficiaries/lookup` | Get the name on a bank account |
 | POST | `/beneficiaries` | Save a beneficiary |
-| GET | `/beneficiaries` | List them, 20 a page, with `?q=` and `?page=` |
+| GET | `/beneficiaries` | List them, 20 a page, with `?q=`, `?rule_status=` and `?page=` |
 | GET | `/beneficiaries/{id}` | Get one with the full account number |
 | PATCH | `/beneficiaries/{id}` | Edit it |
 | DELETE | `/beneficiaries/{id}` | Archive it |
+
+### Split Rules
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/split-rules` | Write a draft rule |
+| GET | `/split-rules` | List rules, 20 a page, with `?status=`, `?q=` and `?page=` |
+| GET | `/split-rules/summary` | Estimate what the active rules would use |
+| GET | `/split-rules/{id}` | Get one |
+| PATCH | `/split-rules/{id}` | Edit it. The destination can't change |
+| POST | `/split-rules/{id}/activate` | Turn a draft on. Needs approved KYC |
+| POST | `/split-rules/{id}/pause` | Turn it off for now |
+| POST | `/split-rules/{id}/resume` | Turn it back on. Needs approved KYC |
+| DELETE | `/split-rules/{id}` | Delete it |
 
 ### Administration
 
@@ -469,6 +501,6 @@ PaySplit-backend/
 - Nigerian KYC verification through Dojah is implemented.
 - The fake KYC provider supports offline development and automated testing.
 - Every payment into a salary account counts as salary.
-- Paystack transfers aren't built. Split rules, splits and transfers are not yet part of the current API, so nothing puts money into a wallet yet.
+- Paystack transfers aren't built. Splits and transfers are not yet part of the current API, so nothing puts money into a wallet yet.
 - The `VerifiedUser` dependency is available for protecting future money-moving endpoints.
 - Tier 1 transfer limits are configurable in kobo. Their final business values must be confirmed before enforcement.

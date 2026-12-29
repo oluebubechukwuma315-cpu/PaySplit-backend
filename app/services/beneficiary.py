@@ -1,14 +1,14 @@
-import logging
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.client import ClientInfo
 from app.core.errors import AppError
 from app.core.limiter import allow_account_lookup
+from app.db.pagination import PAGE_SIZE, fetch_page
 from app.integrations.payments import get_payment_provider
 from app.integrations.payments.base import (
     Bank,
@@ -17,21 +17,24 @@ from app.integrations.payments.base import (
 )
 from app.models.destination import Beneficiary
 from app.models.salary import CollectionAccount
+from app.models.split_rule import SplitRule
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.beneficiary import (
     BeneficiaryCreateRequest,
+    BeneficiaryDetailOut,
     BeneficiaryOut,
-    BeneficiaryPageOut,
     BeneficiaryUpdateRequest,
 )
+from app.schemas.common import Page
 from app.services.audit import audit
 from app.services.collection_account import provider_unavailable
-
-logger = logging.getLogger(__name__)
-
-PAGE_SIZE = 20
-
+from app.services.salary import get_salary_profile
+from app.services.split_rule import (
+    build_brief,
+    find_rule_of,
+    refuse_if_ruled,
+)
 
 # ---------------------------------------------------------
 # HELPERS
@@ -61,6 +64,44 @@ def find_beneficiary(
         raise AppError(404, "beneficiary_not_found", "Beneficiary not found.")
 
     return beneficiary
+
+
+def build_beneficiary(
+    beneficiary: Beneficiary,
+    rule_status: str | None,
+    next_salary: date | None,
+) -> BeneficiaryOut:
+    return BeneficiaryOut(
+        id=beneficiary.id,
+        name=beneficiary.name,
+        category=beneficiary.category,
+        bank_code=beneficiary.bank_code,
+        bank_name=beneficiary.bank_name,
+        account_name=beneficiary.account_name,
+        account_number_masked=beneficiary.account_number_masked,
+        narration=beneficiary.narration,
+        next_split_date=next_salary if rule_status == "active" else None,
+        created_at=beneficiary.created_at,
+    )
+
+
+def build_beneficiary_detail(
+    db: Session,
+    user: User,
+    beneficiary: Beneficiary,
+) -> BeneficiaryDetailOut:
+    rule = find_rule_of(db, beneficiary)
+    summary = build_beneficiary(
+        beneficiary,
+        rule.status if rule else None,
+        get_salary_profile(db, user).next_expected_date,
+    )
+
+    return BeneficiaryDetailOut(
+        **summary.model_dump(),
+        account_number=beneficiary.account_number,
+        rule=build_brief(rule) if rule else None,
+    )
 
 
 def commit_or_refuse_duplicate(db: Session) -> None:
@@ -169,7 +210,7 @@ def create_beneficiary(
     user: User,
     data: BeneficiaryCreateRequest,
     client: ClientInfo,
-) -> Beneficiary:
+) -> BeneficiaryDetailOut:
     account = check_account(db, user, data.bank_code, data.account_number)
 
     beneficiary = Beneficiary(
@@ -183,19 +224,44 @@ def create_beneficiary(
     audit(db, "beneficiary_added", user, client)
     commit_or_refuse_duplicate(db)
 
-    return beneficiary
+    return build_beneficiary_detail(db, user, beneficiary)
+
+
+def get_beneficiary(
+    db: Session,
+    user: User,
+    beneficiary_id: UUID,
+) -> BeneficiaryDetailOut:
+    return build_beneficiary_detail(
+        db, user, find_beneficiary(db, user, beneficiary_id)
+    )
 
 
 def list_beneficiaries(
     db: Session,
     user: User,
     search: str,
+    rule_status: str | None,
     page: int,
-) -> BeneficiaryPageOut:
-    query = select(Beneficiary).where(
-        Beneficiary.user_id == user.id,
-        Beneficiary.archived_at.is_(None),
+) -> Page[BeneficiaryOut]:
+    query = (
+        select(Beneficiary, SplitRule.status)
+        # There's never more than one rule, so no beneficiary repeats.
+        .outerjoin(
+            SplitRule,
+            and_(
+                SplitRule.beneficiary_id == Beneficiary.id,
+                SplitRule.deleted_at.is_(None),
+            ),
+        )
+        .where(
+            Beneficiary.user_id == user.id,
+            Beneficiary.archived_at.is_(None),
+        )
+        .order_by(Beneficiary.created_at.desc(), Beneficiary.id)
     )
+    if rule_status:
+        query = query.where(SplitRule.status == rule_status)
     if search:
         query = query.where(
             or_(
@@ -205,18 +271,17 @@ def list_beneficiaries(
             )
         )
 
-    rows = db.scalars(
-        # The id settles ties, so no row repeats or goes missing.
-        query.order_by(Beneficiary.created_at.desc(), Beneficiary.id)
-        .limit(PAGE_SIZE)
-        .offset((page - 1) * PAGE_SIZE)
-    ).all()
+    rows, total = fetch_page(db, query, page)
+    next_salary = get_salary_profile(db, user).next_expected_date
 
-    return BeneficiaryPageOut(
-        items=[BeneficiaryOut.model_validate(row) for row in rows],
+    return Page(
+        items=[
+            build_beneficiary(beneficiary, status, next_salary)
+            for beneficiary, status in rows
+        ],
         page=page,
         page_size=PAGE_SIZE,
-        total=db.scalar(select(func.count()).select_from(query.subquery())),
+        total=total,
     )
 
 
@@ -226,7 +291,7 @@ def update_beneficiary(
     beneficiary_id: UUID,
     data: BeneficiaryUpdateRequest,
     client: ClientInfo,
-) -> Beneficiary:
+) -> BeneficiaryDetailOut:
     changes = data.model_dump(exclude_unset=True)
     current = find_beneficiary(db, user, beneficiary_id)
 
@@ -260,7 +325,7 @@ def update_beneficiary(
     audit(db, "beneficiary_updated", user, client)
     commit_or_refuse_duplicate(db)
 
-    return beneficiary
+    return build_beneficiary_detail(db, user, beneficiary)
 
 
 def archive_beneficiary(
@@ -270,6 +335,8 @@ def archive_beneficiary(
     client: ClientInfo,
 ) -> None:
     beneficiary = find_beneficiary(db, user, beneficiary_id, lock=True)
+
+    refuse_if_ruled(db, beneficiary)
 
     on_the_way = db.scalar(
         select(Transaction.id)

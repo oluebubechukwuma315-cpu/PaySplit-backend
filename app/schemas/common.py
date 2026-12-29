@@ -17,6 +17,13 @@ def empty_is_none(value: str | None) -> str | None:
 CleanText = Annotated[str, AfterValidator(refuse_null_bytes)]
 
 
+class Page[T](BaseModel):
+    items: list[T]
+    page: int
+    page_size: int
+    total: int
+
+
 class PatchRequest(BaseModel):
     """A field that's left out doesn't change. Sending null clears it."""
 
