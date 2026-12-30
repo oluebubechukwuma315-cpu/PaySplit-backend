@@ -3,6 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
     ForeignKey,
@@ -37,6 +38,12 @@ class Transaction(Base):
             "provider_reference",
             unique=True,
             postgresql_where=text("type = 'salary_in'"),
+        ),
+        # Almost always empty, so the worker's search stays fast.
+        Index(
+            "ix_transactions_auto_split_due",
+            "created_at",
+            postgresql_where=text("auto_split_due"),
         ),
     )
 
@@ -135,6 +142,14 @@ class Transaction(Base):
     failure_reason: Mapped[str | None] = mapped_column(
         String(100),
         nullable=True,
+    )
+
+    # A salary that should be split without the user asking.
+    auto_split_due: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        server_default=text("false"),
+        nullable=False,
     )
 
     created_at: Mapped[datetime] = mapped_column(

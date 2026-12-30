@@ -26,6 +26,7 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - Wallets, and moving their money back to salary
 - Beneficiaries, with the account name checked at the bank
 - Split rules that say where salary should go
+- Automatic splits when salary arrives, and Run Now
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack
@@ -311,7 +312,7 @@ A **wallet** is a pot inside PaySplit with its own balance. A **beneficiary** is
 
 ## Split Rules
 
-A rule sends one amount, fixed or a percentage of the salary, to one wallet or beneficiary. Rules are only stored for now. Nothing carries them out yet.
+A rule sends one amount, fixed or a percentage of the salary, to one wallet or beneficiary. The next section says how they run.
 
 | Status | Meaning |
 |---|---|
@@ -325,6 +326,35 @@ A rule sends one amount, fixed or a percentage of the salary, to one wallet or b
 - Percentages are stored as whole hundredths of a percent, so 12.5% is 1250. The API sends them as text, such as `"12.5"`.
 - To change how much a rule sends, `PATCH` needs `method` together with its `amount` or `percentage`.
 - Rules run by priority, 1 first. With equal priority, the older one runs first.
+
+## Splits
+
+A confirmed salary is split by the user's active rules, in priority order. The calendar never starts a split.
+
+- Each rule gets its **full** amount or is skipped. Never part of it. What's left stays in the salary account.
+- Percentages are of the original payment, rounded down to a whole kobo.
+- Wallet money moves at once. Beneficiary money is set aside as `pending`. Transfers to banks aren't built yet, so it stays `pending`, and so does its split.
+- `TIER1_SINGLE_TRANSFER_LIMIT` and `TIER1_DAILY_OUTGOING_LIMIT` apply to beneficiaries only. A day is a day in Lagos.
+- A salary can be split **once**. `split_executions.payin_id` is unique, so the database refuses a second split.
+- A split is one database transaction. If anything fails, nothing happened, and the worker tries again.
+
+| Situation | What happens |
+|---|---|
+| Verified user with an active rule when salary arrives | Split at once |
+| No active rule, or not verified, when salary arrives | Nothing. The user can use Run Now later |
+| The server stops before the split | The worker splits it about a minute later |
+
+The app calls `GET /splits/preview`, shows the plan, then sends its `payin_id` to `POST /splits/run`. A double tap returns the same split with 200 instead of 201.
+
+### Worker
+
+`docker compose up` also starts `worker`, which runs its jobs every 10 seconds. To run them once and stop:
+
+```bash
+docker compose exec api python -m app.worker --once
+```
+
+A deployment needs the worker too: either as its own process or as a scheduled `--once`.
 
 ## API Endpoints
 
@@ -415,6 +445,15 @@ Base URL: `/api/v1`
 | POST | `/split-rules/{id}/resume` | Turn it back on. Needs approved KYC |
 | DELETE | `/split-rules/{id}` | Delete it |
 
+### Splits
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/splits/preview` | What Run Now would do with the oldest unsplit salary. Needs approved KYC |
+| POST | `/splits/run` | Split that salary. Needs approved KYC |
+| GET | `/splits` | Past splits, 20 a page, with `?page=` |
+| GET | `/splits/{id}` | One split, with what each rule did |
+
 ### Administration
 
 | Method | Endpoint | Description |
@@ -501,6 +540,6 @@ PaySplit-backend/
 - Nigerian KYC verification through Dojah is implemented.
 - The fake KYC provider supports offline development and automated testing.
 - Every payment into a salary account counts as salary.
-- Paystack transfers aren't built. Splits and transfers are not yet part of the current API, so nothing puts money into a wallet yet.
+- Paystack transfers aren't built. Money for beneficiaries is set aside, but nothing sends it to a bank yet.
 - The `VerifiedUser` dependency is available for protecting future money-moving endpoints.
 - Tier 1 transfer limits are configurable in kobo. Their final business values must be confirmed before enforcement.

@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 # Dates are stored in UTC. "Today" and "this month" mean Lagos.
@@ -11,3 +11,8 @@ def lagos_now() -> datetime:
 
 def lagos_today() -> date:
     return lagos_now().date()
+
+
+def lagos_midnight(day: date) -> datetime:
+    """The moment this day starts in Lagos."""
+    return datetime.combine(day, time.min, tzinfo=LAGOS)

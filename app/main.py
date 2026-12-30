@@ -13,6 +13,7 @@ from app.api.routes import (
     profile,
     salary,
     split_rules,
+    splits,
     wallets,
     webhooks,
 )
@@ -46,6 +47,7 @@ app.include_router(salary.router, prefix="/api/v1")
 app.include_router(wallets.router, prefix="/api/v1")
 app.include_router(beneficiaries.router, prefix="/api/v1")
 app.include_router(split_rules.router, prefix="/api/v1")
+app.include_router(splits.router, prefix="/api/v1")
 app.include_router(webhooks.router, prefix="/api/v1")
 
 # Development-only routes are not registered outside local.

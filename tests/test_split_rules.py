@@ -12,13 +12,13 @@ import app.services.salary as salary_service
 from app.core.client import ClientInfo
 from app.core.errors import AppError
 from app.models.audit_event import AuditEvent
-from app.models.destination import Beneficiary, Wallet
+from app.models.destination import Wallet
 from app.models.kyc_verification import KycVerification
 from app.models.split_rule import SplitRule
 from app.services import split_rule as split_rule_service
 from app.services import wallet as wallet_service
 from tests.conftest import TestingSessionLocal
-from tests.helpers import create_user, login
+from tests.helpers import add_beneficiary, add_wallet, create_user, login
 
 URL = "/api/v1/split-rules"
 WALLETS = "/api/v1/wallets"
@@ -38,30 +38,6 @@ def user(db):
 @pytest.fixture
 def headers(client, user):
     return login(client, user)
-
-
-def add_wallet(db, user, name="Rent"):
-    wallet = Wallet(
-        user_id=user.id, name=name, category="rent", accent_color="green"
-    )
-    db.add(wallet)
-    db.commit()
-    return wallet
-
-
-def add_beneficiary(db, user, name="Mum"):
-    beneficiary = Beneficiary(
-        user_id=user.id,
-        name=name,
-        category="family",
-        bank_code="057",
-        bank_name="Zenith Bank",
-        account_number=str(uuid4().int)[:10],
-        account_name="FUNKE ADEBAYO",
-    )
-    db.add(beneficiary)
-    db.commit()
-    return beneficiary
 
 
 def body_for(destination, **changes):

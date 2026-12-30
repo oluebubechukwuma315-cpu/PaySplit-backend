@@ -39,6 +39,22 @@ services:
     command: >
       sh -c "alembic upgrade head &&
       uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload --reload-dir app"
+
+  worker:
+    build:
+      context: .
+      args:
+        INSTALL_DEV: "true"
+    env_file: .env
+    command: python -m app.worker
+    depends_on:
+      db:
+        condition: service_healthy
+      api:
+        condition: service_started   # it runs the migrations
+    volumes:
+      - .:/app
+
   tunnel:
     image: cloudflare/cloudflared:2026.12.0
     command: tunnel --no-autoupdate --protocol http2 --url http://api:8000
