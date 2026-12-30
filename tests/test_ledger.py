@@ -11,6 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from app.core.security import hash_password
+from app.models.destination import Wallet
 from app.models.ledger import LedgerAccount, LedgerEntry
 from app.models.transaction import Transaction
 from app.models.user import User
@@ -48,6 +49,18 @@ def create_user(db):
     return user
 
 
+def create_wallet(db, user):
+    wallet = Wallet(
+        user_id=user.id,
+        name="Rent",
+        category="rent",
+        accent_color="green",
+    )
+    db.add(wallet)
+    db.flush()
+    return wallet
+
+
 def create_transaction(db, user, amount, type_="salary_in", status="success"):
     transaction = Transaction(
         user_id=user.id,
@@ -68,7 +81,7 @@ class Accounts:
         self.user = create_user(db)
         self.salary = get_or_create_account(db, "salary", self.user.id)
         self.wallet = get_or_create_account(
-            db, "wallet", self.user.id, uuid4()
+            db, "wallet", self.user.id, create_wallet(db, self.user).id
         )
         self.in_transit = get_or_create_account(db, "payouts_in_transit")
         self.provider = get_or_create_account(db, "provider_balance")
@@ -410,7 +423,7 @@ def test_opposite_moves_do_not_deadlock(db, accounts):
         id=UUID(int=uuid4().int >> 64),
         kind="wallet",
         user_id=accounts.user.id,
-        wallet_id=uuid4(),
+        wallet_id=create_wallet(db, accounts.user).id,
     )
     db.add(wallet)
     db.commit()
@@ -491,7 +504,7 @@ def test_balances_show_only_the_users_own_money(client, db, accounts):
     run_together(move(accounts, accounts.salary, accounts.wallet, 250))
 
     second_wallet = get_or_create_account(
-        db, "wallet", accounts.user.id, uuid4()
+        db, "wallet", accounts.user.id, create_wallet(db, accounts.user).id
     )
     db.commit()
     run_together(move(accounts, accounts.salary, second_wallet, 50))

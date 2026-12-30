@@ -6,20 +6,17 @@ and whatever caused them are saved together or not at all.
 
 import secrets
 from collections import Counter
-from datetime import datetime
 from uuid import UUID
-from zoneinfo import ZoneInfo
 
 from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.clock import lagos_now
 from app.models.ledger import LedgerAccount, LedgerEntry, LedgerJournal
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.ledger import BalancesOut
-
-LAGOS = ZoneInfo("Africa/Lagos")
 
 # Accounts where a debit makes the balance go up.
 DEBIT_NORMAL = {"provider_balance", "provider_fees"}
@@ -37,7 +34,7 @@ class InsufficientFunds(Exception):
 
 def new_reference() -> str:
     """For example pay-20261125-4f9a1c07be32. Paystack needs lowercase."""
-    today = datetime.now(LAGOS).strftime("%Y%m%d")
+    today = lagos_now().strftime("%Y%m%d")
     return f"pay-{today}-{secrets.token_hex(6)}"
 
 
@@ -142,6 +139,20 @@ def post_journal(
     db.flush()
 
     return journal
+
+
+def get_wallet_balances(db: Session, user_id: UUID) -> dict[UUID, int]:
+    """Every wallet of this user, in one query."""
+    rows = db.execute(
+        select(LedgerAccount.wallet_id, func.sum(SIGNED_AMOUNT))
+        .join(LedgerEntry, LedgerEntry.account_id == LedgerAccount.id)
+        .where(
+            LedgerAccount.user_id == user_id,
+            LedgerAccount.kind == "wallet",
+        )
+        .group_by(LedgerAccount.wallet_id)
+    )
+    return {wallet_id: int(total) for wallet_id, total in rows}
 
 
 def get_user_balances(db: Session, user: User) -> BalancesOut:

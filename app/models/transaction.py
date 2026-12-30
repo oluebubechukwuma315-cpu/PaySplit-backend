@@ -88,6 +88,19 @@ class Transaction(Base):
         nullable=False,
     )
 
+    # The wallet or beneficiary this moved money to or from, if any.
+    wallet_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("wallets.id"),
+        nullable=True,
+        index=True,
+    )
+
+    beneficiary_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("beneficiaries.id"),
+        nullable=True,
+        index=True,
+    )
+
     # Copied in when the row is created, so old rows survive a rename.
     description: Mapped[str | None] = mapped_column(
         String(200),
