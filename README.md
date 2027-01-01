@@ -28,6 +28,8 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - Split rules that say where salary should go
 - Automatic splits when salary arrives, and Run Now
 - Transfers to beneficiaries' banks that are safe to retry
+- Dashboard, monthly chart and searchable transaction history
+- PDF receipts, and CSV or PDF statements that match the ledger
 - Rate limiting on sensitive endpoints
 
 ## Tech Stack

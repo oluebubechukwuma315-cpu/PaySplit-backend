@@ -330,6 +330,9 @@ def choose_recipient(db: Session, transaction_id: UUID) -> bool:
     db.refresh(transfer)
     if transfer.recipient_code is None:
         transfer.recipient_code = code
+        transfer.account_name = beneficiary.account_name
+        transfer.bank_name = beneficiary.bank_name
+        transfer.account_last4 = beneficiary.account_number[-4:]
     db.commit()
     return True
 

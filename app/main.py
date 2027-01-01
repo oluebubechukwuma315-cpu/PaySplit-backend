@@ -8,12 +8,15 @@ from app.api.routes import (
     auth,
     balances,
     beneficiaries,
+    dashboard,
     health,
     kyc,
     profile,
     salary,
     split_rules,
     splits,
+    statements,
+    transactions,
     wallets,
     webhooks,
 )
@@ -26,6 +29,9 @@ logging.basicConfig(level=logging.INFO)
 # HTTPX request logs can expose KYC reference IDs in query strings.
 logging.getLogger("httpx").setLevel(logging.WARNING)
 logging.getLogger("httpcore").setLevel(logging.WARNING)
+
+# Writes several lines about fonts for every PDF.
+logging.getLogger("fontTools").setLevel(logging.WARNING)
 
 app = FastAPI(
     title="PaySplit API",
@@ -48,6 +54,9 @@ app.include_router(wallets.router, prefix="/api/v1")
 app.include_router(beneficiaries.router, prefix="/api/v1")
 app.include_router(split_rules.router, prefix="/api/v1")
 app.include_router(splits.router, prefix="/api/v1")
+app.include_router(dashboard.router, prefix="/api/v1")
+app.include_router(transactions.router, prefix="/api/v1")
+app.include_router(statements.router, prefix="/api/v1")
 app.include_router(webhooks.router, prefix="/api/v1")
 
 # Development-only routes are not registered outside local.

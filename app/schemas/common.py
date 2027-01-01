@@ -1,6 +1,7 @@
+from datetime import date
 from typing import Annotated, ClassVar
 
-from pydantic import AfterValidator, BaseModel, model_validator
+from pydantic import AfterValidator, BaseModel, Field, model_validator
 
 
 def refuse_null_bytes(value: str) -> str:
@@ -15,6 +16,13 @@ def empty_is_none(value: str | None) -> str | None:
 
 # Text from users. Trimmed, and safe for Postgres.
 CleanText = Annotated[str, AfterValidator(refuse_null_bytes)]
+
+
+# Years like 1 or 9999 break when we convert them to UTC.
+Day = Annotated[
+    date,
+    Field(ge=date(2000, 1, 1), le=date(2100, 12, 31)),
+]
 
 
 class Page[T](BaseModel):
