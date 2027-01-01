@@ -240,6 +240,8 @@ def test_profile_normalises_phone_and_rejects_other_countries(client, db):
     assert bad_phone.status_code == 422
     assert good.status_code == 200
     assert good.json() == {
+        "first_name": "Ada",
+        "last_name": "Obi",
         "country": "NG",
         "phone_number": "+2348031234567",
     }

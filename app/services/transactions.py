@@ -7,8 +7,9 @@ from uuid import UUID
 from sqlalchemy import Select, or_, select
 from sqlalchemy.orm import Session
 
-from app.core.clock import LAGOS, lagos_days, lagos_midnight
+from app.core.clock import lagos_days, lagos_midnight
 from app.core.errors import AppError
+from app.core.text import format_moment, format_naira
 from app.db.pagination import PAGE_SIZE, fetch_page
 from app.models.split import SplitAllocation, SplitExecution
 from app.models.transaction import Transaction
@@ -16,7 +17,7 @@ from app.models.transfer import Transfer
 from app.models.user import User
 from app.schemas.common import Page
 from app.schemas.transaction import TransactionDetailOut, TransactionItemOut
-from app.services.documents import Document, format_naira, receipt_pdf
+from app.services.documents import Document, receipt_pdf
 from app.services.period import check_period
 
 TYPE_NAMES = {
@@ -227,15 +228,13 @@ def get_receipt(db: Session, user: User, transaction_id: UUID) -> Document:
             "Only successful transactions have a receipt.",
         )
 
-    when = transaction.completed_at.astimezone(LAGOS)
-
     return receipt_pdf(
         reference=transaction.reference,
         amount=transaction.amount,
         rows=[
             ("Status", "Successful"),
             ("Type", TYPE_NAMES[transaction.type]),
-            ("Date", f"{when.day} {when:%B %Y, %H:%M} (Lagos time)"),
+            ("Date", format_moment(transaction.completed_at)),
             *name_both_sides(db, user, transaction),
             ("Fee", format_naira(transaction.fee)),
             ("Reference", transaction.reference),

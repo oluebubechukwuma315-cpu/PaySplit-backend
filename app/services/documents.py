@@ -11,6 +11,8 @@ from fpdf import FPDF
 from fpdf.enums import TableBordersLayout, XPos, YPos
 from fpdf.fonts import FontFace
 
+from app.core.text import format_day, format_naira
+
 # The fonts inside every PDF reader don't have ₦, or letters like ọ.
 FONTS = Path(__file__).parent.parent / "assets" / "fonts"
 FONT = "DejaVu"
@@ -55,16 +57,6 @@ class Statement:
     @property
     def money_out(self) -> int:
         return -sum(line.change for line in self.lines if line.change < 0)
-
-
-def format_naira(kobo: int) -> str:
-    """85000050 becomes ₦850,000.50. Whole numbers only, no floats."""
-    naira, rest = divmod(kobo, 100)
-    return f"₦{naira:,}.{rest:02d}"
-
-
-def format_day(day: date) -> str:
-    return f"{day.day} {day:%B %Y}"
 
 
 # ---------------------------------------------------------

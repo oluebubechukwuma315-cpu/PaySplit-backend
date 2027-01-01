@@ -9,6 +9,7 @@ from sqlalchemy.orm import sessionmaker
 from app.core.config import settings
 from app.db.session import Base, get_db
 from app.main import app
+from app.services import auth
 
 TEST_DATABASE_URL = settings.test_database_url
 
@@ -57,6 +58,16 @@ def db():
         yield session
     finally:
         session.close()
+
+
+@pytest.fixture(autouse=True)
+def outbox(monkeypatch):
+    """Every email of this test. Nothing is really sent."""
+    sent = []
+    monkeypatch.setattr(
+        auth, "send_email", lambda **email: sent.append(email)
+    )
+    return sent
 
 
 @pytest.fixture

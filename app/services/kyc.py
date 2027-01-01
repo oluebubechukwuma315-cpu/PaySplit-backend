@@ -22,6 +22,7 @@ from app.integrations.kyc.dojah import signature_is_valid
 from app.models.kyc_verification import KycVerification
 from app.models.user import User
 from app.services.auth import record_audit, safe_send_email
+from app.services.messages import identity_decided
 
 logger = logging.getLogger(__name__)
 
@@ -153,24 +154,25 @@ def get_kyc_status(
     return response
 
 
-def is_kyc_approved(db: Session, user: User) -> bool:
-    status = db.scalar(
+def read_status(db: Session, user: User) -> str | None:
+    return db.scalar(
         select(KycVerification.status).where(
             KycVerification.user_id == user.id
         )
     )
 
-    return status == "approved"
+
+def is_kyc_approved(db: Session, user: User) -> bool:
+    return read_status(db, user) == "approved"
 
 
 def has_kyc_started(db: Session, user: User) -> bool:
-    status = db.scalar(
-        select(KycVerification.status).where(
-            KycVerification.user_id == user.id
-        )
-    )
+    return read_status(db, user) not in {None, "not_started"}
 
-    return status is not None and status != "not_started"
+
+def is_name_checked(db: Session, user: User) -> bool:
+    """Has this name been compared with the government's record?"""
+    return read_status(db, user) in {"pending_review", "approved"}
 
 
 def hash_identity_number(number: str) -> str:
@@ -262,6 +264,7 @@ def fail_verification(
             action="kyc_rejected",
             user_id=user.id,
         )
+        identity_decided(db, user, verification, approved=False)
 
         return REJECTED_EMAIL
 
@@ -419,7 +422,11 @@ def apply_result(
             "identity_in_use",
         )
 
-    # Compare account names with government-record names.
+    # Compare account names with government-record names. The user may be
+    # changing theirs right now. This lock makes update_name wait, and
+    # gives us the name as it is now, not as it was when we started.
+    db.refresh(user, with_for_update=True)
+
     matched = names_match(
         user.first_name,
         user.last_name,
@@ -451,6 +458,7 @@ def apply_result(
         action="kyc_approved",
         user_id=user.id,
     )
+    identity_decided(db, user, verification, approved=True)
 
     return APPROVED_EMAIL
 
@@ -659,6 +667,7 @@ def review_kyc(
 
     record_audit(db, action=action, user_id=user.id)
     record_audit(db, action="admin_kyc_review", user_id=admin.id)
+    identity_decided(db, user, verification, approved=decision == "approve")
 
     try:
         db.commit()

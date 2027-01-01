@@ -1,8 +1,12 @@
 from fastapi import APIRouter, Request
 
-from app.api.deps import CurrentUser, DbSession
-from app.schemas.profile import ProfileOut, ProfileUpdateRequest
-from app.services.profile import update_profile
+from app.api.deps import Client, CurrentUser, DbSession
+from app.schemas.profile import (
+    NameUpdateRequest,
+    ProfileOut,
+    ProfileUpdateRequest,
+)
+from app.services.profile import update_name, update_profile
 
 router = APIRouter(prefix="/profile", tags=["profile"])
 
@@ -26,3 +30,13 @@ def put_profile(
         ip=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
     )
+
+
+@router.patch("", response_model=ProfileOut)
+def patch_name(
+    body: NameUpdateRequest,
+    current: CurrentUser,
+    db: DbSession,
+    client: Client,
+):
+    return update_name(db, current.user, body, client)

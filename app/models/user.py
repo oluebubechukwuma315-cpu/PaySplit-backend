@@ -32,6 +32,11 @@ class User(Base):
         String(255),
         nullable=False,
     )
+    # Empty: never changed since signing up.
+    password_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+    )
     country: Mapped[str | None] = mapped_column(
         String(2),
         nullable=True,

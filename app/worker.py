@@ -13,13 +13,23 @@ import app.models  # noqa: F401  (every table must be known)
 from app.db.session import SessionLocal
 from app.services.payouts import send_due_transfers
 from app.services.reconciliation import run_daily_check
+from app.services.scheduled_messages import (
+    remind_before_payday,
+    send_monthly_summaries,
+)
 from app.services.splits import split_due_payins
 
 logger = logging.getLogger(__name__)
 
 SECONDS_BETWEEN_RUNS = 10
 
-JOBS = [split_due_payins, send_due_transfers, run_daily_check]
+JOBS = [
+    split_due_payins,
+    send_due_transfers,
+    run_daily_check,
+    remind_before_payday,
+    send_monthly_summaries,
+]
 
 
 def run_jobs() -> None:

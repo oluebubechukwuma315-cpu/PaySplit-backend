@@ -1,6 +1,12 @@
+from typing import Annotated, ClassVar
+
 import phonenumbers
 from phonenumbers import NumberParseException, PhoneNumberFormat
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
+
+from app.schemas.common import CleanText, PatchRequest
+
+PersonName = Annotated[CleanText, Field(min_length=1, max_length=100)]
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -45,6 +51,17 @@ class ProfileUpdateRequest(BaseModel):
         )
 
 
+class NameUpdateRequest(PatchRequest):
+    required_fields: ClassVar[frozenset[str]] = frozenset(
+        {"first_name", "last_name"}
+    )
+
+    first_name: PersonName | None = None
+    last_name: PersonName | None = None
+
+
 class ProfileOut(BaseModel):
+    first_name: str
+    last_name: str
     country: str | None
     phone_number: str | None
