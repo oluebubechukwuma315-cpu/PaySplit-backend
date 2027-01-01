@@ -12,7 +12,8 @@ Backend API for **PaySplit**, a salary collection and splitting platform designe
 - Password reset and password change
 - User profile management
 - Role-based access control
-- Admin dashboard and KYC review
+- Admin overview, user details, salary payments and KYC review
+- Test salaries that an admin can start for a verified user
 - Nigerian identity verification using Dojah
 - BVN and selfie/liveness verification through Dojah-hosted pages
 - KYC status tracking and verification attempts
@@ -390,6 +391,28 @@ With the fake provider every transfer succeeds, except to account number `000000
 Once a day after 01:00 in Lagos, the worker looks for salaries whose webhook never arrived, and compares Paystack's balance with the ledger. It doesn't run with the fake provider.
 
 The balance comparison can raise false alarms until we've seen how Paystack behaves: when it takes the money and the fee, and what happens when PaySplit adds its own money to the balance.
+
+## Admin
+
+Create an admin with `docker compose exec api python -m scripts.create_admin`, then verify the email as any user does (`POST /auth/verifyemail/resend` sends the code). No endpoint can create one.
+
+Admins look at everything and change almost nothing: they decide KYC reviews and start test pay-ins. The user tabs call the same service functions as the user's own pages, so both show the same numbers.
+
+- Every user is `verified`, `pending_review` or `unverified`. The three add up to the total, and each number on the overview matches the user list with that filter.
+- Account numbers are masked. The one exception is a pay-in that waits for its money, because the admin has to pay into that account.
+- Opening a user's page writes `admin_viewed_user` to the audit log, with the user's id in `details`. So do KYC reviews and test pay-ins.
+
+### Test Pay-ins
+
+`POST /admin/pay-ins` only writes down what we expect. It never touches the ledger. Any salary, test or not, is recorded by `record_salary` once the provider confirms it. If a waiting pay-in has the same user and amount, the two are linked.
+
+| Status | Meaning |
+|---|---|
+| `submitted` | Waiting for the money. The answer says where to send it |
+| `confirmed` | The salary arrived. The answer shows it and its split |
+| `expired` | Nothing arrived within 24 hours |
+
+With the fake provider the money arrives at once. With Paystack it needs a key that starts with `sk_test_`. **Paying from Paystack's demo bank hasn't been tried yet.**
 
 ### Worker
 

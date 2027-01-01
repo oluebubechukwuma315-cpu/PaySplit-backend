@@ -1,3 +1,4 @@
+from app.models.admin_pay_in import AdminPayIn as AdminPayIn
 from app.models.audit_event import AuditEvent as AuditEvent
 from app.models.auth_session import AuthSession as AuthSession
 from app.models.destination import Beneficiary as Beneficiary

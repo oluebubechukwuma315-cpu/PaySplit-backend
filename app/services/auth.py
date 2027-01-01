@@ -56,6 +56,7 @@ def record_audit(
     user_id=None,
     ip=None,
     user_agent=None,
+    details=None,
 ):
     """Add an audit event to the current database transaction."""
     db.add(
@@ -64,6 +65,7 @@ def record_audit(
             action=action,
             ip=ip,
             user_agent=user_agent,
+            details=details,
         )
     )
 

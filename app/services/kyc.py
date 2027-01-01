@@ -110,6 +110,36 @@ def get_next_step(
     return "contact_support"
 
 
+def mask_id_number(verification: KycVerification) -> str | None:
+    if not verification.id_last4:
+        return None
+    return f"*******{verification.id_last4}"
+
+
+def decided_by(verification: KycVerification) -> str | None:
+    """automatic, admin, or None before there's a decision.
+
+    A name that doesn't match is never approved automatically.
+    """
+    if verification.status == "approved":
+        by_admin = verification.name_matches is False
+    elif verification.status == "rejected":
+        by_admin = verification.failure_reason == "rejected_by_review"
+    else:
+        return None
+
+    return "admin" if by_admin else "automatic"
+
+
+def decided_at(verification: KycVerification) -> datetime | None:
+    if verification.status == "approved":
+        return verification.approved_at
+    if verification.status == "rejected":
+        # Nothing changes this row after a rejection.
+        return verification.updated_at
+    return None
+
+
 def build_kyc_status(
     verification: KycVerification,
     user: User,
@@ -120,10 +150,7 @@ def build_kyc_status(
         "status": verification.status,
         "next_step": get_next_step(verification, user),
         "id_type": verification.id_type,
-        "id_number_masked": (
-            f"*******{verification.id_last4}"
-            if verification.id_last4 else None
-        ),
+        "id_number_masked": mask_id_number(verification),
         "failure_reason": verification.failure_reason,
         "attempts_left": max(
             0,
@@ -666,7 +693,12 @@ def review_kyc(
         email = REJECTED_EMAIL
 
     record_audit(db, action=action, user_id=user.id)
-    record_audit(db, action="admin_kyc_review", user_id=admin.id)
+    record_audit(
+        db,
+        action="admin_kyc_review",
+        user_id=admin.id,
+        details={"user_id": str(user.id), "decision": decision},
+    )
     identity_decided(db, user, verification, approved=decision == "approve")
 
     try:

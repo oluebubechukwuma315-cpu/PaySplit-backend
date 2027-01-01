@@ -89,6 +89,12 @@ class CollectionAccount(Base):
         nullable=False,
     )
 
+    @property
+    def account_number_masked(self) -> str | None:
+        if self.account_number is None:
+            return None
+        return "******" + self.account_number[-4:]
+
 
 class SalaryProfile(Base):
     """What the user told us about their salary. Only for display."""
