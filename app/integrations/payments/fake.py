@@ -8,6 +8,7 @@ from app.integrations.payments.base import (
     ProviderAccount,
     ProviderCustomer,
     ProviderPayment,
+    ProviderTransfer,
 )
 
 BANKS = [
@@ -19,13 +20,24 @@ BANKS = [
 # Any other 10-digit number belongs to someone.
 UNKNOWN_ACCOUNT = "0000000000"
 
+# Exists, but every transfer to it fails.
+FAILING_ACCOUNT = "0000000001"
+
+TRANSFER_FEE = 1_000
+
+# The account number follows it. The database remembers these codes, so
+# they must still work after a restart, when our memory is empty.
+RECIPIENT = "RCP_fake_"
+
 
 class FakePaymentProvider:
     """Paystack for offline work and tests. Remembers things in memory.
 
     down: every call fails before anything happens.
     rejects: creating things is refused.
+    unreachable: these methods fail before anything happens.
     lost_answers: these methods do their work, then time out.
+    transfer_status: what happens to new transfers.
     """
 
     def __init__(self):
@@ -34,13 +46,16 @@ class FakePaymentProvider:
         self.payments: dict[str, ProviderPayment] = {}
         self.down = False
         self.rejects = False
+        self.unreachable: set[str] = set()
         self.lost_answers: set[str] = set()
+        self.transfers: dict[str, ProviderTransfer] = {}
+        self.transfer_status = "success"
         self.calls: list[str] = []
 
     def _start(self, method: str) -> None:
         self.calls.append(method)
 
-        if self.down:
+        if self.down or method in self.unreachable:
             raise PaymentProviderError("Payment provider is unavailable")
 
     def _finish(self, method: str) -> None:
@@ -115,6 +130,70 @@ class FakePaymentProvider:
             return None
 
         return f"TEST PERSON {account_number[-4:]}"
+
+    def create_recipient(
+        self,
+        name: str,
+        account_number: str,
+        bank_code: str,
+    ) -> str:
+        self._start("create_recipient")
+
+        if self.rejects:
+            raise PaymentRejected("Recipient refused")
+
+        self._finish("create_recipient")
+        return f"{RECIPIENT}{account_number}"
+
+    def send_transfer(
+        self,
+        amount: int,
+        recipient_code: str,
+        reference: str,
+        reason: str,
+    ) -> str:
+        self._start("send_transfer")
+
+        if self.rejects or not recipient_code.startswith(RECIPIENT):
+            raise PaymentRejected("Recipient refused")
+
+        # The same reference is the same transfer, never a second one.
+        if reference not in self.transfers:
+            fails = recipient_code == RECIPIENT + FAILING_ACCOUNT
+            self.transfers[reference] = ProviderTransfer(
+                reference=reference,
+                status="failed" if fails else self.transfer_status,
+                amount=amount,
+                fee=TRANSFER_FEE,
+                currency="NGN",
+                transfer_code=f"TRF_{secrets.token_hex(8)}",
+                recipient_code=recipient_code,
+            )
+
+        self._finish("send_transfer")
+        return self.transfers[reference].transfer_code
+
+    def get_transfer(self, reference: str) -> ProviderTransfer | None:
+        self._start("get_transfer")
+        return self.transfers.get(reference)
+
+    def list_salary_payments(self, since: datetime) -> list[str]:
+        self._start("list_salary_payments")
+        return [
+            payment.reference
+            for payment in self.payments.values()
+            if payment.status == "success" and payment.paid_at >= since
+        ]
+
+    def get_balance(self) -> int:
+        self._start("get_balance")
+        received = sum(p.amount - p.fee for p in self.payments.values())
+        sent = sum(
+            t.amount + t.fee
+            for t in self.transfers.values()
+            if t.status == "success"
+        )
+        return received - sent
 
     def receive_payment(
         self,

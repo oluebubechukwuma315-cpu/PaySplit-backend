@@ -23,6 +23,7 @@ from app.models.ledger import LedgerAccount
 from app.models.split import SplitAllocation, SplitExecution
 from app.models.split_rule import SplitRule
 from app.models.transaction import Transaction
+from app.models.transfer import Transfer
 from app.models.user import User
 from app.schemas.common import Page
 from app.schemas.split import (
@@ -183,6 +184,14 @@ def move_money(
         target = get_or_create_account(db, "wallet", user.id, destination.id)
     else:
         target = get_or_create_account(db, "payouts_in_transit")
+        # The worker sends it.
+        db.add(
+            Transfer(
+                transaction_id=transaction.id,
+                beneficiary_id=destination.id,
+                next_attempt_at=datetime.now(UTC),
+            )
+        )
 
     post_journal(
         db,
