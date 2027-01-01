@@ -27,7 +27,6 @@ from app.models.transaction import Transaction
 from app.models.transfer import Transfer
 from app.models.user import User
 from app.services.audit import audit
-from app.services.auth import send_if_due
 from app.services.ledger import get_or_create_account, post_journal
 from app.services.messages import (
     split_finished,
@@ -182,12 +181,11 @@ def finish(
 
     user = db.get(User, transaction.user_id)
     if status == "success":
-        email = transfer_paid(db, user, transaction, transfer)
+        transfer_paid(db, user, transaction, transfer)
     else:
-        email = transfer_not_paid(db, user, transaction)
+        transfer_not_paid(db, user, transaction)
 
     db.commit()
-    send_if_due(email)
 
 
 def audit_transfer(db: Session, transaction: Transaction, action: str) -> None:

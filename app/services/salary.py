@@ -12,7 +12,7 @@ from app.models.salary import CollectionAccount, SalaryProfile
 from app.models.transaction import Transaction
 from app.models.user import User
 from app.schemas.salary import SalaryProfileOut, SalaryProfileRequest
-from app.services.auth import record_audit, send_if_due
+from app.services.auth import record_audit
 from app.services.kyc import is_kyc_approved
 from app.services.ledger import (
     get_or_create_account,
@@ -225,9 +225,8 @@ def record_salary(db: Session, provider_reference: str) -> Transaction | None:
     confirm_pay_in(db, transaction)
 
     record_audit(db, action="salary_received", user_id=owner.user_id)
-    email = salary_received(db, user, transaction)
+    salary_received(db, user, transaction)
 
     db.commit()
-    send_if_due(email)
 
     return transaction

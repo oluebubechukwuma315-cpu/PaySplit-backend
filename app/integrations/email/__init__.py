@@ -1,4 +1,8 @@
-"""One entry point for sending email. The rest of the app only calls send_email()."""
+"""One entry point for sending email.
+
+Only services/email_queue.py calls send_email(). The rest of the app
+calls queue_email(), so nobody waits for the email server.
+"""
 
 from functools import lru_cache
 
@@ -28,5 +32,13 @@ def get_email_sender() -> EmailSender:
     return ConsoleEmailSender()
 
 
-def send_email(to: str, subject: str, html: str, text: str = "") -> None:
-    get_email_sender().send(EmailMessage(to=to, subject=subject, html=html, text=text))
+def send_email(
+    to: str,
+    subject: str,
+    html: str,
+    text: str = "",
+    key: str = "",
+) -> None:
+    get_email_sender().send(
+        EmailMessage(to=to, subject=subject, html=html, text=text, key=key)
+    )

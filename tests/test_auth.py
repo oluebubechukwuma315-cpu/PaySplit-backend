@@ -9,6 +9,7 @@ from app.models.audit_event import AuditEvent
 from app.models.one_time_code import OneTimeCode
 from app.models.user import User
 from app.services import auth
+from tests.conftest import Outbox
 
 BASE = "/api/v1/auth"
 PASSWORD = "ValidPass123"
@@ -19,15 +20,7 @@ def unique_email():
 
 
 def capture_emails(monkeypatch):
-    sent = []
-
-    monkeypatch.setattr(
-        auth,
-        "send_email",
-        lambda **kwargs: sent.append(kwargs),
-    )
-
-    return sent
+    return Outbox(monkeypatch)
 
 
 def extract_code(sent):
@@ -241,6 +234,7 @@ def test_verify_rejects_reused_code(client, monkeypatch):
 
 def test_resend_verification_code(client, monkeypatch):
     email, sent = register_user(client, monkeypatch)
+    assert len(sent) == 1
 
     response = client.post(
         f"{BASE}/verifyemail/resend",

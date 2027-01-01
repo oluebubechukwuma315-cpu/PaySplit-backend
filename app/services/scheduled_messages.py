@@ -13,14 +13,12 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.clock import lagos_days, lagos_midnight, lagos_now, lagos_today
 from app.core.text import format_day, format_naira
-from app.integrations.email.base import EmailMessage
 from app.models.kyc_verification import KycVerification
 from app.models.notification import Notification
 from app.models.salary import SalaryProfile
 from app.models.split_rule import SplitRule
 from app.models.transaction import Transaction
 from app.models.user import User
-from app.services.auth import send_if_due
 from app.services.dashboard import get_dashboard
 from app.services.job_runs import finish_run, start_run, tomorrow_at
 from app.services.notifications import MessageType, notify
@@ -30,13 +28,13 @@ logger = logging.getLogger(__name__)
 # Lagos time. Nobody wants these at night.
 SEND_FROM_HOUR = 8
 
-# Emails take a moment each, and transfers must not wait for all of them.
+# Each user takes a moment, and transfers must not wait for all of them.
 MAX_PER_RUN = 50
 
 # After this, last month's summary is old news.
 LAST_SUMMARY_DAY = 7
 
-Tell = Callable[[Session, User], EmailMessage | None]
+Tell = Callable[[Session, User], None]
 
 
 def not_told_yet(query: Select, type_: MessageType, period: str) -> Select:
@@ -65,14 +63,12 @@ def tell_everyone(
         # Their own session, so one bad user can't stop the others.
         with new_session() as db:
             try:
-                email = tell(db, db.get(User, user_id))
+                tell(db, db.get(User, user_id))
                 db.commit()
             except Exception:
                 db.rollback()
                 logger.exception("Not told: job=%s user=%s", job, user_id)
                 all_told = False
-            else:
-                send_if_due(email)
 
     if not all_told:
         # start_run already planned another try.
@@ -135,8 +131,8 @@ def remind_before_payday(new_session: sessionmaker) -> None:
 
     payday = lagos_today() + timedelta(days=1)
 
-    def tell(db: Session, user: User) -> EmailMessage | None:
-        return notify(
+    def tell(db: Session, user: User) -> None:
+        notify(
             db,
             user,
             "upcoming_split",
@@ -203,10 +199,10 @@ def send_monthly_summaries(new_session: sessionmaker) -> None:
     last = today.replace(day=1) - timedelta(days=1)
     first = last.replace(day=1)
 
-    def tell(db: Session, user: User) -> EmailMessage | None:
+    def tell(db: Session, user: User) -> None:
         # The same numbers as on the dashboard.
         month = get_dashboard(db, user, first, last)
-        return notify(
+        notify(
             db,
             user,
             "monthly_summary",

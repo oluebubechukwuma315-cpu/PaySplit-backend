@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.core.errors import AppError
+from app.integrations.email.base import EmailMessage
 from app.integrations.kyc import get_kyc_provider
 from app.integrations.kyc.base import (
     KycProviderError,
@@ -21,7 +22,8 @@ from app.integrations.kyc.base import (
 from app.integrations.kyc.dojah import signature_is_valid
 from app.models.kyc_verification import KycVerification
 from app.models.user import User
-from app.services.auth import record_audit, safe_send_email
+from app.services.auth import record_audit
+from app.services.email_queue import queue_email
 from app.services.messages import identity_decided
 
 logger = logging.getLogger(__name__)
@@ -32,7 +34,7 @@ STILL_RUNNING = {"ongoing", "pending", "processing"}
 ABANDONED = {"abandoned", "cancelled", "canceled"}
 FINISHED = {"completed", "failed"}
 
-# (subject, html, text). Sent only after the database commit succeeds.
+# (subject, html, text). Queued together with the decision.
 Email = tuple[str, str, str]
 
 APPROVED_EMAIL: Email = (
@@ -261,9 +263,8 @@ def provider_unavailable(db: Session) -> NoReturn:
     )
 
 
-def send_after_commit(user: User, email: Email | None) -> None:
-    if email is not None:
-        safe_send_email(user.email, *email)
+def queue_decision(db: Session, user: User, email: Email) -> None:
+    queue_email(db, EmailMessage(user.email, *email))
 
 
 def fail_verification(
@@ -272,8 +273,8 @@ def fail_verification(
     user: User,
     reason: str,
     count: bool = True,
-) -> Email | None:
-    """Record a failed session. Returns the email that is due, if any.
+) -> None:
+    """Record a failed session.
 
     count=False is for failures that aren't the user's fault
     (abandoned session, missing provider data).
@@ -292,12 +293,10 @@ def fail_verification(
             user_id=user.id,
         )
         identity_decided(db, user, verification, approved=False)
-
-        return REJECTED_EMAIL
+        queue_decision(db, user, REJECTED_EMAIL)
+        return
 
     verification.status = "action_required"
-
-    return None
 
 
 # ---------------------------------------------------------
@@ -379,13 +378,10 @@ def apply_result(
     verification: KycVerification,
     user: User,
     result: VerificationResult | None,
-) -> Email | None:
-    """Update the row from Dojah's result. Doesn't commit or send email.
-
-    Returns the email that is due once the caller has committed.
-    """
+) -> None:
+    """Update the row from Dojah's result. The caller commits."""
     if result is None:
-        return None
+        return
 
     verification.provider_status = result.provider_status
 
@@ -393,15 +389,16 @@ def apply_result(
 
     # Verification is still running.
     if provider_status in STILL_RUNNING:
-        return None
+        return
 
     # User abandoned the hosted verification. Not their fault: not counted.
     if provider_status in ABANDONED:
-        return fail_verification(
+        fail_verification(
             db, verification, user,
             "verification_abandoned",
             count=False,
         )
+        return
 
     # Never treat a status we don't know as a decision.
     if provider_status not in FINISHED:
@@ -409,11 +406,11 @@ def apply_result(
             "Unrecognised KYC provider status: %s",
             result.provider_status,
         )
-        return None
+        return
 
     # Completed or Failed, but a check failed.
     if not result.passed:
-        return fail_verification(
+        fail_verification(
             db, verification, user,
             (
                 f"{result.failed_step}_failed"
@@ -421,6 +418,7 @@ def apply_result(
                 else "verification_failed"
             ),
         )
+        return
 
     # A successful provider result must contain government identity data.
     if (
@@ -428,11 +426,12 @@ def apply_result(
         or not result.first_name
         or not result.last_name
     ):
-        return fail_verification(
+        fail_verification(
             db, verification, user,
             "identity_data_missing",
             count=False,
         )
+        return
 
     # Calculate the identity hash without storing the full identity number.
     identity_hash = hash_identity_number(result.id_number)
@@ -444,10 +443,11 @@ def apply_result(
     verification.legal_last_name = result.last_name
 
     if identity_approved_elsewhere(db, identity_hash, user.id):
-        return fail_verification(
+        fail_verification(
             db, verification, user,
             "identity_in_use",
         )
+        return
 
     # Compare account names with government-record names. The user may be
     # changing theirs right now. This lock makes update_name wait, and
@@ -473,7 +473,7 @@ def apply_result(
             user_id=user.id,
         )
 
-        return None
+        return
 
     # Identity approved.
     verification.status = "approved"
@@ -486,8 +486,7 @@ def apply_result(
         user_id=user.id,
     )
     identity_decided(db, user, verification, approved=True)
-
-    return APPROVED_EMAIL
+    queue_decision(db, user, APPROVED_EMAIL)
 
 
 # ---------------------------------------------------------
@@ -503,13 +502,12 @@ def handle_identity_collision(
 
     verification = get_or_create_kyc(db, user.id, lock=True)
 
-    email = fail_verification(
+    fail_verification(
         db, verification, user,
         "identity_in_use",
     )
 
     db.commit()
-    send_after_commit(user, email)
 
     return build_kyc_status(verification, user)
 
@@ -535,14 +533,13 @@ def process_verification_result(
         logger.exception("KYC provider result request failed")
         provider_unavailable(db)
 
-    email = apply_result(db, verification, user, result)
+    apply_result(db, verification, user, result)
 
     try:
         db.commit()
     except IntegrityError:
+        # The queued email is undone, too.
         return handle_identity_collision(db, user)
-
-    send_after_commit(user, email)
 
     return build_kyc_status(verification, user)
 
@@ -700,6 +697,7 @@ def review_kyc(
         details={"user_id": str(user.id), "decision": decision},
     )
     identity_decided(db, user, verification, approved=decision == "approve")
+    queue_decision(db, user, email)
 
     try:
         db.commit()
@@ -711,7 +709,5 @@ def review_kyc(
             "identity_in_use",
             "This identity is already approved on another account.",
         ) from None
-
-    send_after_commit(user, email)
 
     return build_kyc_status(verification, user)

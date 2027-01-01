@@ -19,6 +19,8 @@ class Settings(BaseSettings):
     smtp_password: str = ""
     smtp_use_tls: bool = False
     resend_api_key: str = ""
+    # Only for hosts where the worker can't run all the time.
+    send_emails_in_api: bool = False
 
     # Payment settings
     payment_provider: str = "fake"
